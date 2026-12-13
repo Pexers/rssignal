@@ -1,0 +1,20 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.PREFER_SETTINGS
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'rssignal'
+include ':shared'
+// The web build copies only shared/, so Android is included only when its sources (and an SDK) are around.
+if (file('android/src').isDirectory()) include ':android'

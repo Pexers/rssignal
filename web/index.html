@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>RSSignal</title>
+  <meta name="description" content="Follow news topics and feeds, synced with your Google Drive.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F6F4F1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0E0F13" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="modulepreload" href="core/rssignal.mjs">
+  <link rel="modulepreload" href="lib/store.js">
+  <link rel="modulepreload" href="lib/fetch.js">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-mark" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#14161C"/><path d="M27.5 17.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 1-6.5 11.25" fill="none" stroke="#F6F4F1" stroke-width="6" stroke-linecap="round"/><circle cx="36.5" cy="23" r="3.8" fill="#FF5A1F"/><path d="M40.5 14.4a9.5 9.5 0 0 1 4.9 11.85" fill="none" stroke="#FF5A1F" stroke-width="4.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 00-14.9-3M4 4v4h4M4 13a8 8 0 0014.9 3M20 20v-4h-4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14m-6-6l6 6 6-6"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a5 5 0 01-.6-10A6 6 0 0118 9a4.5 4.5 0 01-.5 9z"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3L2.5 19.5a1 1 0 00.87 1.5h17.26a1 1 0 00.87-1.5L12 3zM12 10v4M12 17.5h.01"/></symbol>
+    <symbol id="i-github" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></symbol>
+  </svg>
+
+  <header class="bar">
+    <div class="bar-in">
+      <h1 class="brand"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg><span>RS<b>Signal</b></span></h1>
+      <button id="drive" class="btn sync" type="button" hidden><svg class="icon"><use href="#i-cloud"/></svg><span id="drive-label">Sync</span></button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <div class="layout">
+    <nav id="feeds" class="feeds" aria-label="Feeds"></nav>
+    <main id="main" class="main" aria-live="polite"></main>
+  </div>
+
+  <footer class="foot">
+    <p>An open-source project by <a href="https://github.com/Pexers" target="_blank" rel="noopener">Pexers</a></p>
+    <a class="star" href="https://github.com/Pexers/rssignal" target="_blank" rel="noopener"><svg class="gh" aria-hidden="true"><use href="#i-github"/></svg>Star on GitHub</a>
+    <a class="legal" href="privacy.html">Privacy policy</a>
+  </footer>
+
+  <dialog id="feed-dialog" class="dialog">
+    <form id="feed-form" method="dialog" novalidate>
+      <header class="dialog-head">
+        <h2 id="feed-dialog-title">Add feed</h2>
+        <button class="icon-btn" value="cancel" formnovalidate aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <label class="field">
+        <span>Topic or feed URL</span>
+        <input id="f-input" placeholder="Climate change, or paste a feed URL" maxlength="500" autocomplete="off">
+        <small id="f-hint" class="hint">Google News topic, or any RSS/Atom URL. Use quotes, <code>OR</code>, or <code>-word</code> to filter.</small>
+      </label>
+      <div id="f-topic-opts" class="row">
+        <label class="field"><span>Region</span><select id="f-region" name="region"></select></label>
+        <label class="field"><span>From</span><select id="f-when" name="when"></select></label>
+      </div>
+      <label class="field"><span>Name <small>(optional)</small></span><input id="f-name" name="name" maxlength="80" autocomplete="off"></label>
+      <div id="f-preview" class="preview" hidden></div>
+      <p id="f-error" class="state error" role="alert" hidden></p>
+      <footer class="dialog-foot">
+        <div id="f-edit-actions" class="left" hidden>
+          <button id="f-delete" class="btn danger" type="button"><svg class="icon"><use href="#i-trash"/></svg>Delete</button>
+          <button id="f-up" class="icon-btn" type="button" title="Move up" aria-label="Move up"><svg class="icon"><use href="#i-up"/></svg></button>
+          <button id="f-down" class="icon-btn" type="button" title="Move down" aria-label="Move down"><svg class="icon"><use href="#i-down"/></svg></button>
+        </div>
+        <button id="f-preview-btn" class="btn" type="button">Preview</button>
+        <button class="btn primary" value="save">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="drive-dialog" class="dialog">
+    <form method="dialog">
+      <header class="dialog-head">
+        <h2>Google Drive sync</h2>
+        <button class="icon-btn" value="close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <p class="muted">Keep the same feeds on all your devices. RSSignal only saves one private file in your Drive and can’t see your other files.</p>
+      <p id="drive-state" class="state"></p>
+      <footer class="dialog-foot">
+        <div class="left"><button id="drive-disconnect" class="btn" type="button">Disconnect</button></div>
+        <button id="drive-sync" class="btn primary" type="button">Sync now</button>
+        <button id="drive-connect" class="btn primary" type="button">Connect Google Drive</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="proxy-dialog" class="dialog">
+    <form method="dialog">
+      <header class="dialog-head">
+        <h2>Proxy</h2>
+        <button class="icon-btn" value="close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+
+      <div id="proxy-done" hidden>
+        <p id="proxy-status" class="state ok"></p>
+        <p id="proxy-key" class="muted"></p>
+        <div id="proxy-update" class="notice" hidden>
+          <p><strong>Update ready.</strong> Copy the new code, paste it in Apps Script and save. Then click <b>Deploy → Manage deployments → ✎ → New version → Deploy</b>.</p>
+          <button class="btn primary" type="button" data-copy><svg class="icon"><use href="#i-copy"/></svg><span>Copy new code</span></button>
+        </div>
+        <footer class="dialog-foot"><button id="proxy-remove" class="btn danger" type="button">Remove proxy</button></footer>
+      </div>
+
+      <div id="proxy-setup">
+        <p class="muted">Some sites block direct requests (CORS). Host your own free proxy on Google Apps Script, locked with a private key.</p>
+        <ol class="steps">
+          <li>
+            <h3>Paste the proxy code into Google Apps Script and save</h3>
+            <p class="muted">The code includes your private key. The proxy rejects any request without it, so don’t share the code.</p>
+            <div class="actions">
+              <button class="btn soft" type="button" data-copy><svg class="icon"><use href="#i-copy"/></svg><span>Copy code</span></button>
+              <a class="btn" href="https://script.google.com/create" target="_blank" rel="noopener"><svg class="icon"><use href="#i-external"/></svg>Open Apps Script</a>
+            </div>
+          </li>
+          <li>
+            <h3>Deploy as a Web app</h3>
+            <p class="muted">Click <b>Deploy → New deployment → Web app</b>. Set Execute as <b>Me</b> and Who has access <b>Anyone</b>. On Google’s warning for your own script, click <b>Advanced → Go to… → Allow</b>.</p>
+          </li>
+          <li>
+            <h3>Paste the Web app URL</h3>
+            <div class="row">
+              <input id="proxy-url" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+              <button id="proxy-test" class="btn primary" type="button">Connect</button>
+            </div>
+            <p id="proxy-result" class="state" role="status"></p>
+          </li>
+        </ol>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

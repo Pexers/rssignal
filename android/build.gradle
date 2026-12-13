@@ -1,0 +1,67 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+def keystore = file('keystore.jks')
+
+android {
+    namespace = 'com.pexers.rssignal'
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+
+    defaultConfig {
+        applicationId = 'com.pexers.rssignal'
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 1
+        versionName = '1.0.0'
+    }
+    signingConfigs {
+        release {
+            storeFile = keystore
+            storePassword = System.getenv('SIGNING_STORE_PASSWORD')
+            keyAlias = System.getenv('SIGNING_KEY_ALIAS')
+            keyPassword = System.getenv('SIGNING_KEY_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            if (keystore.exists()) signingConfig = signingConfigs.release
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+        debug {
+            applicationIdSuffix = '.debug'
+        }
+    }
+    buildFeatures {
+        compose = true
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    // The parser tests read the same fixtures as the web and core tests.
+    sourceSets.test.resources.srcDirs += rootProject.file('fixtures')
+}
+
+dependencies {
+    implementation project(':shared')
+    implementation libs.core.ktx
+    implementation libs.kotlinx.coroutines.android
+    implementation libs.kotlinx.coroutines.play.services
+    implementation platform(libs.compose.bom)
+    implementation libs.compose.material3
+    implementation libs.activity.compose
+    implementation libs.glance.appwidget
+    implementation libs.glance.material3
+    implementation libs.work.runtime
+    implementation libs.play.services.auth
+    implementation libs.okhttp
+
+    testImplementation libs.junit
+    testImplementation libs.robolectric
+}

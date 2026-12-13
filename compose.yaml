@@ -1,0 +1,53 @@
+services:
+  # The web app on http://localhost:8080, built like the GitHub Pages site.
+  rssignal:
+    build:
+      context: .
+      target: app
+    image: rssignal
+    container_name: rssignal
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  # Live web development on http://localhost:8081: edits to web/ and proxy/ show on reload.
+  # Needs the compiled core, built once and again after changing shared/: docker build --target core-out -o web/core .
+  dev:
+    image: nginx:1.30-alpine
+    profiles: ["dev"]
+    ports:
+      - "8081:8080"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./web:/srv/web:ro
+      - ./proxy:/srv/proxy:ro
+
+  # Web tests (compiled core, proxy): docker compose run --rm --build test
+  test:
+    build:
+      context: .
+      target: test
+    image: rssignal-test
+    profiles: ["test"]
+
+  # Android toolchain with a warm Gradle daemon. Start it once, then run Gradle in it:
+  #   docker compose --profile android up -d --build android
+  #   docker compose exec android ./gradlew :shared:jvmTest :android:testDebugUnitTest :android:assembleDebug
+  android:
+    build: android
+    image: rssignal-android
+    profiles: ["android"]
+    init: true
+    command: ["sleep", "infinity"]
+    working_dir: /src
+    volumes:
+      - .:/src
+      - gradle:/root/.gradle
+      - maven:/root/.m2
+      # Keeps the debug signing key, whose SHA-1 is registered in Google Cloud.
+      - android-home:/root/.android
+
+volumes:
+  gradle:
+  maven:
+  android-home:

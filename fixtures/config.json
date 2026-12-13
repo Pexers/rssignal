@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "updated": "2026-12-13T00:00:00.000Z",
+  "feeds": [
+    { "id": "c1im4te", "name": "Climate Change", "type": "topic", "query": "climate change", "region": "en-US", "when": "1d" },
+    { "id": "bp0rtuga1", "name": "Banco de Portugal", "type": "topic", "query": "banco de portugal", "region": "pt-PT", "when": "7d" },
+    { "id": "hackern3ws", "name": "Hacker News", "type": "url", "url": "https://hnrss.org/frontpage" }
+  ],
+  "settings": { "maxItems": 20, "refreshMinutes": 60 }
+}

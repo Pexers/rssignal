@@ -1,0 +1,18 @@
+[
+  {
+    "feed": { "type": "topic", "query": "climate change", "region": "en-US", "when": "1d" },
+    "url": "https://news.google.com/rss/search?q=climate%20change%20when%3A1d&hl=en-US&gl=US&ceid=US%3Aen"
+  },
+  {
+    "feed": { "type": "topic", "query": "banco de portugal", "region": "pt-PT", "when": "7d" },
+    "url": "https://news.google.com/rss/search?q=banco%20de%20portugal%20when%3A7d&hl=pt-PT&gl=PT&ceid=PT%3Apt-150"
+  },
+  {
+    "feed": { "type": "topic", "query": "\"São Paulo\" & clima", "region": "pt-BR", "when": "" },
+    "url": "https://news.google.com/rss/search?q=%22S%C3%A3o%20Paulo%22%20%26%20clima&hl=pt-BR&gl=BR&ceid=BR%3Apt-419"
+  },
+  {
+    "feed": { "type": "url", "url": "https://hnrss.org/frontpage" },
+    "url": "https://hnrss.org/frontpage"
+  }
+]
