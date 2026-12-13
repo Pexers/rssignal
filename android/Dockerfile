@@ -1,5 +1,5 @@
 # Android build environment (JDK + SDK). The repo is mounted at /src, see the android service in compose.yaml.
-FROM eclipse-temurin:21-jdk
+FROM eclipse-temurin:24-jdk
 ENV ANDROID_HOME=/opt/android-sdk
 ENV PATH=$PATH:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
 # Google's Android CLI (the android command, which replaces sdkmanager) downloads itself into ~/.android

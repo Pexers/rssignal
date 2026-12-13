@@ -1,6 +1,6 @@
 # The shared Kotlin core (shared/): JVM tests, then compiled to JavaScript for the web app.
 # Same JDK as the Android build and CI.
-FROM eclipse-temurin:21-jdk AS core
+FROM eclipse-temurin:24-jdk AS core
 WORKDIR /src
 COPY --chmod=755 gradlew ./
 COPY gradle ./gradle
@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/root/.gradle \
     ./gradlew --no-daemon -q :shared:jvmTest :shared:compileProductionExecutableKotlinJs \
  && cp /src/shared/build/compileSync/js/main/productionExecutable/kotlin/rssignal-shared.mjs /rssignal-shared.mjs
 
-FROM node:24-alpine AS core-js
+FROM node:26-alpine AS core-js
 WORKDIR /build
 RUN npm install --no-save --no-audit --no-fund esbuild@0.28.2
 COPY --from=core /rssignal-shared.mjs ./
@@ -31,7 +31,7 @@ COPY --from=core-js /out/rssignal.mjs /core/rssignal.mjs
 COPY proxy/Code.gs /proxy.gs
 
 # Web tests: the compiled core against the shared fixtures, the proxy, and the web app's wiring.
-FROM node:24-alpine AS test
+FROM node:26-alpine AS test
 WORKDIR /app
 COPY package.json ./
 COPY --from=site / ./web
@@ -42,7 +42,7 @@ USER node
 CMD ["node", "--test", "test/*.test.js"]
 
 # Serves the site the same way GitHub Pages does: static files only.
-FROM nginx:1.30-alpine AS app
+FROM nginx:1.31-alpine AS app
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=site / /srv/web
 COPY proxy/Code.gs /srv/proxy/
