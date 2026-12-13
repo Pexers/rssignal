@@ -49,6 +49,7 @@ test('compiled core: config round trip, pasted links and sync', () => {
   assert.deepEqual(mergeConfigs(newer, null, false), { config: newer, push: true });
   assert.match(proxyKey(), /^[A-Za-z0-9]{32}$/);
 });
+
 // Values from the vm realm have other prototypes; a JSON round trip makes them comparable.
 const parse = (xml) => JSON.parse(JSON.stringify(loadProxy().parseFeed(xml)));
 

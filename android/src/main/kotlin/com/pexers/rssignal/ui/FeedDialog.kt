@@ -1,5 +1,6 @@
 package com.pexers.rssignal.ui
 
+import android.content.res.Configuration
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -20,6 +22,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.pexers.rssignal.core.Feed
 import com.pexers.rssignal.core.Link
@@ -89,50 +93,84 @@ fun FeedDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (feed == null) "Add feed" else "Edit feed") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = ::type,
-                    label = { Text("Topic or feed URL") },
-                    supportingText = { Text(if (result is Link) "RSS or Atom feed URL" else "Google News topic, or paste a Google News or RSS/Atom URL.") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (result !is Link) {
-                    RegionField(regionId) { regionId = it }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (w in WINDOWS) FilterChip(selected = window == w.id, onClick = { window = w.id }, label = { Text(w.label) })
-                    }
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Name") },
-                    placeholder = { result?.let { Text(it.name) } },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (onMove != null || onDelete != null) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        onMove?.let { move ->
-                            TextButton(onClick = { move(-1) }, enabled = canMoveUp) { Text("Up") }
-                            TextButton(onClick = { move(1) }, enabled = canMoveDown) { Text("Down") }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        onDelete?.let {
-                            TextButton(onClick = it) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                        }
-                    }
-                }
-            }
+            FeedDialogForm(
+                text = text,
+                onTextChange = ::type,
+                name = name,
+                onNameChange = { name = it },
+                regionId = regionId,
+                onRegionChange = { regionId = it },
+                window = window,
+                onWindowChange = { window = it },
+                result = result,
+                canMoveUp = canMoveUp,
+                canMoveDown = canMoveDown,
+                onMove = onMove,
+                onDelete = onDelete,
+            )
         },
         confirmButton = {
             TextButton(onClick = { result?.let(onSave) }, enabled = result != null) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FeedDialogForm(
+    text: String,
+    onTextChange: (String) -> Unit,
+    name: String,
+    onNameChange: (String) -> Unit,
+    regionId: String,
+    onRegionChange: (String) -> Unit,
+    window: String,
+    onWindowChange: (String) -> Unit,
+    result: Feed?,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMove: ((Int) -> Unit)?,
+    onDelete: (() -> Unit)?,
+) {
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = onTextChange,
+            label = { Text("Topic or feed URL") },
+            supportingText = { Text(if (result is Link) "RSS or Atom feed URL" else "Google News topic, or paste a Google News or RSS/Atom URL.") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (result !is Link) {
+            RegionField(regionId, onRegionChange)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (w in WINDOWS) FilterChip(selected = window == w.id, onClick = { onWindowChange(w.id) }, label = { Text(w.label) })
+            }
+        }
+        OutlinedTextField(
+            value = name,
+            onValueChange = onNameChange,
+            label = { Text("Name") },
+            placeholder = { result?.let { Text(it.name) } },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (onMove != null || onDelete != null) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                onMove?.let { move ->
+                    TextButton(onClick = { move(-1) }, enabled = canMoveUp) { Text("Up") }
+                    TextButton(onClick = { move(1) }, enabled = canMoveDown) { Text("Down") }
+                }
+                Spacer(Modifier.weight(1f))
+                onDelete?.let {
+                    TextButton(onClick = it) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -152,6 +190,34 @@ private fun RegionField(selected: String, onSelect: (String) -> Unit) {
         Box(Modifier.matchParentSize().clickable { open = true })
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (r in REGIONS) DropdownMenuItem(text = { Text(r.label) }, onClick = { onSelect(r.id); open = false })
+        }
+    }
+}
+
+@Preview(name = "Edit Feed Light", showBackground = true, widthDp = 360)
+@Preview(name = "Edit Feed Dark", showBackground = true, widthDp = 360, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun FeedDialogPreview() {
+    val sample = Topic("1", "AI News", "artificial intelligence", "us", "1d")
+    RSSignalTheme {
+        Surface {
+            Column(Modifier.padding(24.dp)) {
+                FeedDialogForm(
+                    text = sample.query,
+                    onTextChange = {},
+                    name = sample.name,
+                    onNameChange = {},
+                    regionId = sample.region,
+                    onRegionChange = {},
+                    window = sample.window,
+                    onWindowChange = {},
+                    result = sample,
+                    canMoveUp = true,
+                    canMoveDown = true,
+                    onMove = {},
+                    onDelete = {},
+                )
+            }
         }
     }
 }

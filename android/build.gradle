@@ -46,6 +46,8 @@ android {
     }
     // The parser tests read the same fixtures as the web and core tests.
     sourceSets.test.resources.srcDirs += rootProject.file('fixtures')
+    // WidgetScreenshotTest inflates Glance's layouts.
+    testOptions.unitTests.includeAndroidResources = true
 }
 
 dependencies {
@@ -55,6 +57,8 @@ dependencies {
     implementation libs.kotlinx.coroutines.play.services
     implementation platform(libs.compose.bom)
     implementation libs.compose.material3
+    implementation libs.compose.ui.tooling.preview
+    debugImplementation libs.compose.ui.tooling
     implementation libs.activity.compose
     implementation libs.glance.appwidget
     implementation libs.glance.material3

@@ -1,6 +1,8 @@
 # Agent notes
 
-- **Docker only.** Never install toolchains on the host. On Windows, run Docker through WSL: `wsl -d Ubuntu --cd /mnt/c/<repo path> -- docker …`.
+Stack: Kotlin Multiplatform core, Android with Compose + Glance, a plain ES-module web app, Google Drive sync, all built in Docker (details in README → Stack).
+
+- **Docker only.** Never install toolchains on the host. macOS (Apple Silicon too) runs it as is; on Windows, run Docker through WSL: `wsl -d Ubuntu --cd /mnt/c/<repo path> -- docker …`.
 - **Check both apps.** After any change run `sh check.sh` (what CI runs: core, web and Android tests, a debug APK, then the local web app on :8080). Web and Android share code and a synced file, so a change on one side is only done when both pass.
 - **One source of logic.** Feed URLs, link parsing, config validation and the sync merge live in `shared/src/commonMain` and nowhere else. The web app imports them from `web/core/rssignal.mjs` (generated, not committed) through the API in `shared/src/jsMain/.../web/Web.kt`; Android uses the module directly. Don't re-implement them in `web/` or `android/`. Renaming an `@JsExport` breaks the web app; the web tests catch it.
 - **Fixtures are the contract.** `fixtures/` is read by the core tests (`shared/src/jvmTest`), the web tests (`test/`) and the Android parser tests. Change behaviour by updating a fixture first, then make all three pass. Feed parsing exists three times (`proxy/Code.gs`, `web/lib/fetch.js`, `android/.../FeedParser.kt`) because each platform has its own XML parser; keep them returning the same items for the fixtures.
@@ -8,5 +10,7 @@
 - **Proxy.** `proxy/Code.gs` is copied by users into their own Apps Script. Keep the literal `var KEY = '__KEY__'` (the web app fills it in) and bump `VERSION` together with `PROXY_VERSION` in `web/lib/fetch.js` whenever the code changes; the web tests check they match, and that its errors match `web/lib/fetch.js`.
 - **Web.** Plain ES modules, no framework and no bundler. Keep it small: no new runtime dependencies. New files the app needs offline go in `SHELL` in `web/sw.js` (tested).
 - **One product.** UI text never mentions Android, web, browser or phone; use the same wording for the same thing on both sides.
-- **Android.** Glance widget plus one Compose editor; network and parsing on `Dispatchers.IO`; all syncs go through `Sync.run`, which serializes them.
-- **Dependencies.** Use current stable versions from trusted publishers, declared in `gradle/libs.versions.toml`. JDK 21 everywhere (Dockerfile, `android/Dockerfile`, CI).
+- **Android.** Glance widget plus one Compose editor; network and parsing on `Dispatchers.IO`; all syncs go through `Sync.run`, which serializes them. Visually inspect Compose screens headlessly in Docker with `android preview list/render :android`. The CLI can't render Glance, so the widget is rendered by `WidgetScreenshotTest` (Robolectric) into `android/build/screenshots`.
+- **Widget look.** A "glass" card: translucent gradient shape drawables with a bright 1dp rim (`res/drawable{,-night}/widget_glass.xml`, `glass_chip.xml`, `glass_pill.xml`). Widgets can't blur the wallpaper, and software rendering ignores Glance `cornerRadius`, so keep corners and gradients in the drawables. After changing it, refresh the picker preview (`drawable{,-night}-nodpi/widget_preview.png`) and the Play screenshots from the test output.
+- **Store and brand assets.** The Play listing (text, icon, feature graphic, screenshots) lives in `fastlane/metadata/android/en-US` in the standard fastlane layout; README images live in `.github/assets`. Play screenshots must keep the long side at most twice the short side.
+- **Dependencies.** Use current stable versions from trusted publishers, declared in `gradle/libs.versions.toml`; Dependabot proposes updates weekly. JDK 21 everywhere (Dockerfile, `android/Dockerfile`, CI).

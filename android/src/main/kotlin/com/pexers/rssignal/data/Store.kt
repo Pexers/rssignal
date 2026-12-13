@@ -105,6 +105,11 @@ class Store(context: Context) {
     var driveFileId: String?
         get() = prefs.getString("driveFileId", null)
         set(value) = prefs.edit { putString("driveFileId", value) }
+
+    /** The app version whose widget picker preview was published (Android 15+). */
+    var widgetPreviewVersion: Long
+        get() = prefs.getLong("widgetPreviewVersion", -1)
+        set(value) = prefs.edit { putLong("widgetPreviewVersion", value) }
 }
 
 private fun Headlines.toJson() = JSONObject()

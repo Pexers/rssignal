@@ -1,6 +1,7 @@
 package com.pexers.rssignal.ui
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
@@ -51,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.auth.api.identity.Identity
 import com.pexers.rssignal.R
@@ -117,29 +119,13 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
         app.sync.launch()
     }
 
-    Scaffold(
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { adding = "" },
-                icon = { Icon(painterResource(R.drawable.ic_add), null) },
-                text = { Text("Add feed") },
-            )
-        },
-    ) { padding ->
-        LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item { Header() }
-            if (config.feeds.isEmpty()) {
-                item { Hint("Add a topic to follow the latest news, or paste a news feed link. Then add the RSSignal widget to your home screen.") }
-            } else {
-                item { FeedsCard(config.feeds) { editing = it.id } }
-            }
-            item { DriveCard() }
-            item { SettingsCard(config) { s -> edit { it.copy(settings = s) }; RefreshWorker.reschedule(app) } }
-        }
-    }
+    EditorScreen(
+        config = config,
+        onAdd = { adding = "" },
+        onSelectFeed = { editing = it.id },
+        onSettingsChange = { s -> edit { it.copy(settings = s) }; RefreshWorker.reschedule(app) },
+        driveCard = { DriveCard() },
+    )
 
     val currentIndex = editing?.let { id -> config.feeds.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
     val current = currentIndex?.let { config.feeds[it] }
@@ -173,6 +159,39 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
             },
             onDismiss = close,
         )
+        }
+    }
+}
+
+@Composable
+private fun EditorScreen(
+    config: Config,
+    onAdd: () -> Unit,
+    onSelectFeed: (Feed) -> Unit,
+    onSettingsChange: (Settings) -> Unit,
+    driveCard: @Composable () -> Unit,
+) {
+    Scaffold(
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = onAdd,
+                icon = { Icon(painterResource(R.drawable.ic_add), null) },
+                text = { Text("Add feed") },
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { Header() }
+            if (config.feeds.isEmpty()) {
+                item { Hint("Add a topic to follow the latest news, or paste a news feed link. Then add the RSSignal widget to your home screen.") }
+            } else {
+                item { FeedsCard(config.feeds, onSelectFeed) }
+            }
+            item { driveCard() }
+            item { SettingsCard(config, onSettingsChange) }
         }
     }
 }
@@ -223,35 +242,54 @@ private fun DriveCard() {
         if (granted) connected() else error = "Google Drive permission was not allowed."
     }
 
+    val status = when {
+        !store.driveConnected -> "Keep the same feeds on all your devices. RSSignal only saves one private file in your Drive and can’t see your other files."
+        store.syncError != null -> store.syncError!!
+        store.lastSync > 0 -> "Synced ${DateUtils.getRelativeTimeSpanString(store.lastSync)}."
+        else -> "Syncing…"
+    }
+    DriveSection(
+        connected = store.driveConnected,
+        hasError = store.syncError != null,
+        message = error ?: status,
+        onConnect = {
+            scope.launch {
+                val result = runCatching { Drive.authorize(context) }.getOrElse { error = "Couldn’t reach Google. Try again."; return@launch }
+                val pending = result.pendingIntent
+                if (result.hasResolution() && pending != null) approve.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                else connected()
+            }
+        },
+        onSyncNow = { app.sync.launch(force = true) },
+        onDisconnect = {
+            store.driveConnected = false
+            store.synced = false
+            store.driveFileId = null
+            store.syncError = null
+            store.changed()
+        },
+    )
+}
+
+@Composable
+private fun DriveSection(
+    connected: Boolean,
+    hasError: Boolean,
+    message: String,
+    onConnect: () -> Unit,
+    onSyncNow: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
     Section {
         Text("Google Drive sync", style = MaterialTheme.typography.titleMedium)
-        val status = when {
-            !store.driveConnected -> "Keep the same feeds on all your devices. RSSignal only saves one private file in your Drive and can’t see your other files."
-            store.syncError != null -> store.syncError!!
-            store.lastSync > 0 -> "Synced ${DateUtils.getRelativeTimeSpanString(store.lastSync)}."
-            else -> "Syncing…"
-        }
-        Text(error ?: status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!store.driveConnected || store.syncError != null) {
-                Button(onClick = {
-                    scope.launch {
-                        val result = runCatching { Drive.authorize(context) }.getOrElse { error = "Couldn’t reach Google. Try again."; return@launch }
-                        val pending = result.pendingIntent
-                        if (result.hasResolution() && pending != null) approve.launch(IntentSenderRequest.Builder(pending.intentSender).build())
-                        else connected()
-                    }
-                }) { Text(if (store.driveConnected) "Sign in again" else "Connect") }
+            if (!connected || hasError) {
+                Button(onClick = onConnect) { Text(if (connected) "Sign in again" else "Connect") }
             }
-            if (store.driveConnected) {
-                OutlinedButton(onClick = { app.sync.launch(force = true) }) { Text("Sync now") }
-                TextButton(onClick = {
-                    store.driveConnected = false
-                    store.synced = false
-                    store.driveFileId = null
-                    store.syncError = null
-                    store.changed()
-                }) { Text("Disconnect") }
+            if (connected) {
+                OutlinedButton(onClick = onSyncNow) { Text("Sync now") }
+                TextButton(onClick = onDisconnect) { Text("Disconnect") }
             }
         }
     }
@@ -304,4 +342,35 @@ private fun Section(content: @Composable () -> Unit) {
 @Composable
 private fun Hint(text: String) {
     Text(text, Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Preview(name = "Main Light", showSystemUi = true)
+@Preview(name = "Main Dark", showSystemUi = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun EditorScreenPreview() {
+    val sample = Config(
+        feeds = listOf(
+            Topic("1", "Artificial Intelligence", "artificial intelligence", "us", "1d"),
+            Link("2", "Hacker News", "https://hnrss.org/frontpage"),
+        ),
+        settings = Settings(maxItems = 20, refreshMinutes = 60),
+    )
+    RSSignalTheme {
+        EditorScreen(
+            config = sample,
+            onAdd = {},
+            onSelectFeed = {},
+            onSettingsChange = {},
+            driveCard = {
+                DriveSection(
+                    connected = true,
+                    hasError = false,
+                    message = "Synced 5 minutes ago.",
+                    onConnect = {},
+                    onSyncNow = {},
+                    onDisconnect = {},
+                )
+            },
+        )
+    }
 }

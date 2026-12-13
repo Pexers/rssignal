@@ -4,9 +4,11 @@ import android.app.Application
 import android.content.Context
 import com.pexers.rssignal.data.Store
 import com.pexers.rssignal.data.Sync
+import com.pexers.rssignal.widget.publishWidgetPreview
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import java.io.File
@@ -25,6 +27,11 @@ class App : Application() {
 
     /** Outlives screens, so a sync started by an edit finishes after the editor closes. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override fun onCreate() {
+        super.onCreate()
+        scope.launch { publishWidgetPreview(this@App) }
+    }
 }
 
 val Context.app: App get() = applicationContext as App

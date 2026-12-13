@@ -8,12 +8,15 @@ COPY settings.gradle build.gradle gradle.properties ./
 COPY shared ./shared
 COPY fixtures ./fixtures
 RUN --mount=type=cache,target=/root/.gradle \
-    ./gradlew --no-daemon -q :shared:jvmTest :shared:compileProductionExecutableKotlinJs
+    --mount=type=cache,target=/src/.gradle,sharing=locked \
+    --mount=type=cache,target=/src/shared/build,sharing=locked \
+    ./gradlew --no-daemon -q :shared:jvmTest :shared:compileProductionExecutableKotlinJs \
+ && cp /src/shared/build/compileSync/js/main/productionExecutable/kotlin/rssignal-shared.mjs /rssignal-shared.mjs
 
 FROM node:24-alpine AS core-js
 WORKDIR /build
 RUN npm install --no-save --no-audit --no-fund esbuild@0.28.2
-COPY --from=core /src/shared/build/compileSync/js/main/productionExecutable/kotlin/rssignal-shared.mjs ./
+COPY --from=core /rssignal-shared.mjs ./
 RUN npx esbuild rssignal-shared.mjs --minify --format=esm --target=es2020 --legal-comments=none --outfile=/out/rssignal.mjs
 
 # For the dev server: docker build --target core-out -o web/core .

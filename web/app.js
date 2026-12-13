@@ -207,12 +207,12 @@ async function refresh(force = false) {
 
 const SPIN = 800;
 let spinner;
-/** Loops the refresh icon while loading. Stopping finishes the current turn, so even a quick refresh shows a full loop. */
+/** Loops the refresh icon (anticlockwise, like its arrows) while loading. Stopping finishes the current turn, so even a quick refresh shows a full loop. */
 function spin(on) {
   const button = refreshButton;
   if (on) {
     if (!spinner) {
-      const a = button.querySelector('.icon').animate({ transform: ['rotate(0)', 'rotate(360deg)'] }, { duration: SPIN, iterations: Infinity });
+      const a = button.querySelector('.icon').animate({ transform: ['rotate(0)', 'rotate(-360deg)'] }, { duration: SPIN, iterations: Infinity });
       a.onfinish = () => {
         if (spinner !== a) return;
         spinner = null;
@@ -274,6 +274,7 @@ function updateFeedForm() {
 
 function updateMoveButtons() {
   const i = config.feeds.findIndex((f) => f.id === editingId);
+  $('f-up').hidden = $('f-down').hidden = config.feeds.length < 2;
   $('f-up').disabled = i <= 0;
   $('f-down').disabled = i < 0 || i >= config.feeds.length - 1;
 }
@@ -301,10 +302,18 @@ function moveFeed(delta) {
   updateMoveButtons();
 }
 
+/** Explains why the form has no valid feed yet. */
+function showFormError(fields) {
+  $('f-error').hidden = false;
+  $('f-error').textContent = fields.type === 'topic' ? 'Enter a topic or link.' : 'Enter a valid web link starting with http:// or https://.';
+  $('f-input').focus();
+}
+
 async function preview() {
-  const feed = cleanFeed(formFeed());
+  const fields = formFeed();
+  const feed = cleanFeed(fields);
   const box = $('f-preview');
-  if (!feed) return;
+  if (!feed) return showFormError(fields);
   box.hidden = false;
   box.replaceChildren(el('p', { className: 'muted', textContent: 'Loading…' }));
   const { results } = await fetchFeeds([feed], { ...config, settings: { ...config.settings, maxItems: 5 } });
@@ -492,8 +501,7 @@ function init() {
     const feed = cleanFeed({ ...fields, id: editingId || undefined });
     if (!feed) {
       e.preventDefault();
-      $('f-error').hidden = false;
-      $('f-error').textContent = fields.type === 'topic' ? 'Enter a topic or link.' : 'Enter a valid web link starting with http:// or https://.';
+      showFormError(fields);
       return;
     }
     const i = config.feeds.findIndex((f) => f.id === editingId);

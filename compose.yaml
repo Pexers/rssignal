@@ -11,7 +11,7 @@ services:
     restart: unless-stopped
 
   # Live web development on http://localhost:8081: edits to web/ and proxy/ show on reload.
-  # Needs the compiled core, built once and again after changing shared/: docker build --target core-out -o web/core .
+  # Needs the compiled core in web/core: sh check.sh puts it there (again after changing shared/).
   dev:
     image: nginx:1.30-alpine
     profiles: ["dev"]
@@ -38,6 +38,8 @@ services:
     image: rssignal-android
     profiles: ["android"]
     init: true
+    environment:
+      - USE_SYSTEM_CA_CERTS=1
     command: ["sleep", "infinity"]
     working_dir: /src
     volumes:

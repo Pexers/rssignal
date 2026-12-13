@@ -1,0 +1,15 @@
+# Weekly version updates, grouped so each ecosystem opens one PR.
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    schedule: { interval: weekly }
+    groups: { gradle: { patterns: ["*"] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }
+  - package-ecosystem: docker
+    directories: [/, /android]
+    schedule: { interval: weekly }
+    groups: { docker: { patterns: ["*"] } }
