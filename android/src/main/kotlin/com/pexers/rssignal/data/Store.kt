@@ -1,0 +1,203 @@
+package com.pexers.rssignal.data
+
+import android.content.Context
+import androidx.core.content.edit
+import androidx.core.util.AtomicFile
+import com.pexers.rssignal.core.Config
+import com.pexers.rssignal.core.ConfigException
+import com.pexers.rssignal.core.addRead
+import com.pexers.rssignal.core.parseConfig
+import com.pexers.rssignal.core.removeRead
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+
+/** The latest headlines of a feed. On a failed refresh the previous items stay, with the [error]. [title] isn't stored. */
+data class Headlines(val items: List<Item> = emptyList(), val fetched: Long = 0, val error: String? = null, val title: String = "")
+
+/** Device-local state: the config (same file format as Drive), cached headlines and sync status. */
+class Store(context: Context) {
+    private val configFile = AtomicFile(File(context.filesDir, "rssignal.json"))
+    private val itemsDir = File(context.noBackupFilesDir, "items")
+    private val prefs = context.getSharedPreferences("rssignal", Context.MODE_PRIVATE)
+    private val headlines = ConcurrentHashMap<String, Headlines>()
+
+    private val _config = MutableStateFlow(readConfig())
+    val config: StateFlow<Config> = _config.asStateFlow()
+
+    /** Bumped whenever headlines or the sync status change. */
+    private val _version = MutableStateFlow(0)
+    val version: StateFlow<Int> = _version.asStateFlow()
+
+    private val _read = MutableStateFlow(
+        runCatching { JSONArray(prefs.getString("read", "[]")).let { a -> List(a.length()) { a.getString(it) } } }.getOrDefault(emptyList()),
+    )
+
+    /** Links of headlines opened on this device, newest first. */
+    val read: StateFlow<List<String>> = _read.asStateFlow()
+
+    /** Selected feed id per widget instance. Kept in memory for instant switching and persisted asynchronously. */
+    private val _selectedFeeds = MutableStateFlow(readSelectedFeeds())
+    val selectedFeeds: StateFlow<Map<Int, String>> = _selectedFeeds.asStateFlow()
+
+    fun selectedFeed(appWidgetId: Int): String? = _selectedFeeds.value[appWidgetId]
+
+    /** Advances a widget's selected feed by [delta] and returns true when the selection changed. */
+    fun stepSelectedFeed(appWidgetId: Int, delta: Int): Boolean = synchronized(this) {
+        val feeds = _config.value.feeds
+        if (feeds.size < 2) return false
+        val current = _selectedFeeds.value[appWidgetId]
+        val index = feeds.indexOfFirst { it.id == current }.coerceAtLeast(0)
+        val next = feeds[(index + delta).mod(feeds.size)].id
+        _selectedFeeds.update { it + (appWidgetId to next) }
+        prefs.edit { putString("$WIDGET_FEED_PREFIX$appWidgetId", next) }
+        true
+    }
+
+    fun removeWidgetSelection(appWidgetId: Int) = synchronized(this) {
+        _selectedFeeds.update { it - appWidgetId }
+        prefs.edit { remove("$WIDGET_FEED_PREFIX$appWidgetId") }
+    }
+
+    private fun readSelectedFeeds(): Map<Int, String> = buildMap {
+        for ((key, value) in prefs.all) {
+            if (key.startsWith(WIDGET_FEED_PREFIX) && value is String) {
+                key.removePrefix(WIDGET_FEED_PREFIX).toIntOrNull()?.let { put(it, value) }
+            }
+        }
+    }
+
+    fun markRead(link: String) = synchronized(this) {
+        val next = addRead(_read.value, link)
+        prefs.edit { putString("read", JSONArray(next).toString()) }
+        _read.value = next
+    }
+
+    fun markUnread(link: String) = synchronized(this) {
+        val next = removeRead(_read.value, link)
+        prefs.edit { putString("read", JSONArray(next).toString()) }
+        _read.value = next
+    }
+
+    /** Applies a local edit. The caller then syncs, so the edit reaches Drive. */
+    fun edit(change: (Config) -> Config) = synchronized(this) {
+        write(change(_config.value).touched())
+    }
+
+    /** Stores what a sync decided, unless the user edited meanwhile (that edit syncs next). */
+    fun replace(expected: Config, next: Config): Boolean = synchronized(this) {
+        if (_config.value != expected) return false
+        if (next != expected) write(next)
+        true
+    }
+
+    private fun write(config: Config) {
+        val out = configFile.startWrite()
+        try {
+            out.write(config.encode().toByteArray())
+            configFile.finishWrite(out)
+        } catch (e: Exception) {
+            configFile.failWrite(out)
+            throw e
+        }
+        _config.value = config
+        val ids = config.feeds.mapTo(HashSet()) { it.id }
+        headlines.keys.retainAll(ids)
+        itemsDir.listFiles()?.forEach { if (it.name !in ids) it.delete() }
+    }
+
+    private fun readConfig(): Config = try {
+        parseConfig(configFile.readFully().decodeToString())
+    } catch (_: java.io.FileNotFoundException) {
+        Config()
+    } catch (_: ConfigException) {
+        Config()
+    }
+
+    fun headlines(id: String): Headlines = headlines.getOrPut(id) { readHeadlines(id) }
+
+    /** Warms the in-memory cache for every configured feed off the UI thread so switching feeds never hits disk. */
+    fun preloadHeadlines() {
+        for (feed in _config.value.feeds) {
+            if (!headlines.containsKey(feed.id)) headlines[feed.id] = readHeadlines(feed.id)
+        }
+    }
+
+    fun saveHeadlines(id: String, value: Headlines) {
+        if (_config.value.feeds.none { it.id == id }) return
+        headlines[id] = value
+        itemsDir.mkdirs()
+        File(itemsDir, id).writeText(value.toJson().toString())
+    }
+
+    /** Clears cached headlines for a feed whose source URL/query changed so it refetches immediately. */
+    fun clearHeadlines(id: String) {
+        headlines.remove(id)
+        File(itemsDir, id).delete()
+    }
+
+    private fun readHeadlines(id: String): Headlines = try {
+        File(itemsDir, id).takeIf { it.exists() }?.readText()?.let { headlinesFrom(JSONObject(it)) } ?: Headlines()
+    } catch (_: IOException) {
+        Headlines()
+    } catch (_: JSONException) {
+        Headlines()
+    }
+
+    fun changed() = _version.update { it + 1 }
+
+    var driveConnected: Boolean
+        get() = prefs.getBoolean("driveConnected", false)
+        set(value) = prefs.edit { putBoolean("driveConnected", value) }
+
+    var driveAccount: String?
+        get() = prefs.getString("driveAccount", null)
+        set(value) = prefs.edit { putString("driveAccount", value) }
+
+    /** False until this device synced once; the first sync keeps feeds from both sides. */
+    var synced: Boolean
+        get() = prefs.getBoolean("synced", false)
+        set(value) = prefs.edit { putBoolean("synced", value) }
+
+    var lastSync: Long
+        get() = prefs.getLong("lastSync", 0)
+        set(value) = prefs.edit { putLong("lastSync", value) }
+
+    var syncError: String?
+        get() = prefs.getString("syncError", null)
+        set(value) = prefs.edit { putString("syncError", value) }
+
+    var driveFileId: String?
+        get() = prefs.getString("driveFileId", null)
+        set(value) = prefs.edit { putString("driveFileId", value) }
+
+    /** The app version whose widget picker preview was published (Android 15+). */
+    var widgetPreviewVersion: Long
+        get() = prefs.getLong("widgetPreviewVersion", -1)
+        set(value) = prefs.edit { putLong("widgetPreviewVersion", value) }
+
+    private companion object {
+        const val WIDGET_FEED_PREFIX = "widget_feed_"
+    }
+}
+
+private fun Headlines.toJson() = JSONObject()
+    .put("fetched", fetched)
+    .putOpt("error", error)
+    .put("items", JSONArray(items.map { JSONObject().put("t", it.title).put("l", it.link).put("s", it.source).put("d", it.time) }))
+
+private fun headlinesFrom(o: JSONObject): Headlines {
+    val a = o.optJSONArray("items") ?: JSONArray()
+    val items = List(a.length()) { i ->
+        val it = a.getJSONObject(i)
+        Item(it.getString("t"), it.getString("l"), it.optString("s"), it.optLong("d"))
+    }
+    return Headlines(items, o.optLong("fetched"), o.optString("error").ifEmpty { null })
+}

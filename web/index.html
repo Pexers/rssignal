@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>RSSignal</title>
+  <meta name="description" content="Follow news topics and feeds, synced with your Google Drive.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F6F4F1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16181D" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="modulepreload" href="core/rssignal.mjs">
+  <link rel="modulepreload" href="lib/store.js">
+  <link rel="modulepreload" href="lib/fetch.js">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-mark" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="#14161C"/><path d="M27.5 17.5a7.5 7.5 0 1 0 0 15a7.5 7.5 0 1 1-6.5 11.25" fill="none" stroke="#F6F4F1" stroke-width="6" stroke-linecap="round"/><circle cx="36.5" cy="23" r="3.8" fill="#FF5A1F"/><path d="M40.5 14.4a9.5 9.5 0 0 1 4.9 11.85" fill="none" stroke="#FF5A1F" stroke-width="4.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 00-14.9-3M4 4v4h4M4 13a8 8 0 0014.9 3M20 20v-4h-4"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-drag" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></g></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+    <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a5 5 0 01-.6-10A6 6 0 0118 9a4.5 4.5 0 01-.5 9z"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M8.2 10.7l7.6-4.4M8.2 13.3l7.6 4.4"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><circle cx="12" cy="6" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="18" r="1.6" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h8M16 6h4M4 12h4M12 12h8M4 18h9M17 18h3"/><circle cx="14" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.6 0l2.8-2.8a4 4 0 10-5.6-5.6L11 7.4M14 10a4 4 0 00-5.6 0l-2.8 2.8a4 4 0 005.6 5.6L13 16.6"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0112 5c5.5 0 9 7 9 7a16 16 0 01-2.7 3.6M6.6 6.6C4 8.4 3 12 3 12s3.5 7 9 7a9.5 9.5 0 004.4-1.1M9.9 9.9a3 3 0 004.2 4.2"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3L2.5 19.5a1 1 0 00.87 1.5h17.26a1 1 0 00.87-1.5L12 3zM12 10v4M12 17.5h.01"/></symbol>
+    <symbol id="i-github" viewBox="0 0 16 16"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></symbol>
+  </svg>
+
+  <header class="bar">
+    <div class="bar-in">
+      <h1 class="brand"><svg class="mark" aria-hidden="true"><use href="#i-mark"/></svg><span>RS<b>Signal</b></span></h1>
+      <button id="drive" class="btn sync" type="button" hidden><svg class="icon"><use href="#i-cloud"/></svg><span id="drive-label">Sync</span></button>
+      <button id="app-menu-btn" class="icon-btn" type="button" title="More options" aria-label="More options" aria-haspopup="menu"><svg class="icon"><use href="#i-menu"/></svg></button>
+    </div>
+  </header>
+
+  <div id="app-menu" class="menu" popover>
+    <button id="menu-settings" type="button">
+      <svg class="icon"><use href="#i-sliders"/></svg>
+      <span class="menu-label">Settings</span>
+    </button>
+    <button id="menu-hidden" type="button">
+      <svg class="icon"><use href="#i-eye-off"/></svg>
+      <span class="menu-label">Hidden sources</span>
+      <span id="menu-hidden-badge" class="menu-badge" hidden></span>
+    </button>
+    <button id="menu-proxy" type="button">
+      <svg class="icon"><use href="#i-link"/></svg>
+      <span class="menu-label">Proxy</span>
+      <span id="menu-proxy-badge" class="menu-badge ok" hidden>Connected</span>
+    </button>
+  </div>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <div class="layout">
+    <nav id="feeds" class="feeds" aria-label="Feeds"></nav>
+    <main id="main" class="main" aria-live="polite"></main>
+  </div>
+
+  <footer class="foot">
+    <p>An open-source project by <a href="https://github.com/Pexers" target="_blank" rel="noopener">Pexers</a></p>
+    <a class="star" href="https://github.com/Pexers/rssignal" target="_blank" rel="noopener"><svg class="gh" aria-hidden="true"><use href="#i-github"/></svg>Star on GitHub</a>
+    <a class="legal" href="privacy.html">Privacy policy</a>
+  </footer>
+
+  <dialog id="feed-dialog" class="dialog">
+    <form id="feed-form" method="dialog" novalidate>
+      <header class="dialog-head">
+        <h2 id="feed-dialog-title">Add feed</h2>
+        <div class="head-buttons">
+          <button id="f-delete" class="icon-btn danger" type="button" title="Delete feed" aria-label="Delete feed" hidden><svg class="icon"><use href="#i-trash"/></svg></button>
+          <button class="icon-btn" value="cancel" formnovalidate aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+        </div>
+      </header>
+      <div class="radios" role="radiogroup" aria-label="Feed type">
+        <label><input type="radio" name="kind" id="f-rss" value="rss" checked> RSS</label>
+        <label><input type="radio" name="kind" id="f-google" value="google"> Google News</label>
+      </div>
+      <label class="field">
+        <span id="f-input-label">Feed URL</span>
+        <input id="f-input" placeholder="https://…" maxlength="500" autocomplete="off">
+        <small id="f-hint" class="hint">Address of an RSS or Atom feed</small>
+      </label>
+      <label class="field">
+        <span>Name</span>
+        <div class="input-action">
+          <input id="f-name" name="name" maxlength="80" autocomplete="off" placeholder="Feed title">
+          <button id="f-name-edit" class="icon-btn" type="button" title="Edit name" aria-label="Edit name" disabled><svg class="icon"><use href="#i-edit"/></svg></button>
+        </div>
+      </label>
+      <div class="row">
+        <label class="field"><span>Language</span><select id="f-lang" name="lang"></select></label>
+        <label class="field"><span>Sort by</span><select id="f-sort" name="sort"></select></label>
+      </div>
+      <div id="f-preview" class="preview" hidden></div>
+      <p id="f-error" class="state error" role="alert" hidden></p>
+      <footer class="dialog-foot">
+        <button id="f-preview-btn" class="btn" type="button">Preview</button>
+        <button id="f-save" class="btn primary" value="save">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="dialog confirm-dialog">
+    <form method="dialog">
+      <header class="dialog-head">
+        <h2 id="confirm-title"></h2>
+        <button class="icon-btn" value="cancel" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <p id="confirm-message" class="muted"></p>
+      <footer class="dialog-foot">
+        <button class="btn" value="cancel">Cancel</button>
+        <button id="confirm-ok" class="btn danger" value="ok"></button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div id="item-menu" class="menu" popover>
+    <div id="item-menu-main">
+      <button id="item-share" type="button" hidden><svg class="icon"><use href="#i-share"/></svg><span class="menu-label">Share</span></button>
+      <button id="item-copy" type="button"><svg class="icon"><use href="#i-copy"/></svg><span class="menu-label">Copy link</span></button>
+      <button id="item-read" type="button"><svg class="icon"><use href="#i-check"/></svg><span id="item-read-label" class="menu-label">Mark as read</span></button>
+      <hr id="item-hide-sep">
+      <button id="item-hide" type="button"><svg class="icon"><use href="#i-eye-off"/></svg><span id="item-hide-label" class="menu-label"></span><svg class="icon chevron"><use href="#i-chevron"/></svg></button>
+    </div>
+    <div id="item-menu-hide" hidden>
+      <p>Hide news from <strong id="hide-source"></strong></p>
+      <button id="hide-feed" type="button"></button>
+      <button id="hide-all" type="button">In all feeds</button>
+      <hr>
+      <button id="hide-back" type="button"><span class="menu-label">Back</span></button>
+    </div>
+  </div>
+
+  <dialog id="settings-dialog" class="dialog">
+    <form method="dialog">
+      <header class="dialog-head">
+        <h2>Settings</h2>
+        <button class="icon-btn" value="close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <div class="setting">
+        <span class="setting-label">Headlines per feed</span>
+        <div id="s-max-items" class="choices"></div>
+      </div>
+      <div class="setting">
+        <span class="setting-label">Update every</span>
+        <div id="s-refresh" class="choices"></div>
+      </div>
+      <footer class="dialog-foot">
+        <button class="btn primary" value="close">Done</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="hidden-dialog" class="dialog">
+    <form method="dialog">
+      <header class="dialog-head">
+        <h2>Hidden sources</h2>
+        <button class="icon-btn" value="close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <p id="hidden-desc" class="muted">News from these sources doesn’t show in your feeds.</p>
+      <ul id="hidden-list" class="hidden-list"></ul>
+      <p id="hidden-empty" class="muted" hidden>Nothing hidden. Tap ⋮ on a headline to hide its source.</p>
+    </form>
+  </dialog>
+
+  <dialog id="drive-dialog" class="dialog">
+    <form method="dialog">
+      <header class="dialog-head">
+        <h2>Google Drive sync</h2>
+        <button class="icon-btn" value="close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+      <p class="muted">Sync your feeds across devices. RSSignal only saves one private file in your Drive.</p>
+      <p id="drive-state" class="state"></p>
+      <footer class="dialog-foot">
+        <div class="left"><button id="drive-disconnect" class="btn danger" type="button">Disconnect</button></div>
+        <button id="drive-sync" class="btn primary" type="button">Sync now</button>
+        <button id="drive-connect" class="btn primary" type="button">Connect</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="proxy-dialog" class="dialog">
+    <form method="dialog">
+      <header class="dialog-head">
+        <h2>Proxy</h2>
+        <button class="icon-btn" value="close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
+      </header>
+
+      <div id="proxy-done" hidden>
+        <p class="muted">Feeds load through your private Google Apps Script proxy.</p>
+        <div class="proxy-card">
+          <div class="proxy-row">
+            <span class="proxy-label">Status</span>
+            <span id="proxy-status" class="proxy-status ok"><span class="status-dot" aria-hidden="true"></span><span>Connected</span></span>
+          </div>
+          <div class="proxy-row">
+            <span class="proxy-label">Endpoint</span>
+            <code id="proxy-endpoint" class="proxy-value"></code>
+          </div>
+          <div class="proxy-row">
+            <span class="proxy-label">Private key</span>
+            <code id="proxy-key" class="proxy-value"></code>
+          </div>
+        </div>
+        <p id="proxy-done-result" class="state" role="status"></p>
+        <div id="proxy-update" class="notice" hidden>
+          <p><strong>Update ready.</strong> Copy the new code, paste it in Apps Script and save. Then click <b>Deploy → Manage deployments → ✎ → New version → Deploy</b>.</p>
+          <button class="btn primary" type="button" data-copy><svg class="icon"><use href="#i-copy"/></svg><span>Copy new code</span></button>
+        </div>
+        <footer class="dialog-foot">
+          <div class="left"><button id="proxy-remove" class="btn danger" type="button">Remove proxy</button></div>
+          <button class="btn" type="button" data-copy><svg class="icon"><use href="#i-copy"/></svg><span>Copy code</span></button>
+          <button id="proxy-check" class="btn primary" type="button">Test</button>
+        </footer>
+      </div>
+
+      <div id="proxy-setup">
+        <p class="muted">Some sites block direct browser requests. Host your own free proxy on Google Apps Script, locked with a private key.</p>
+        <ol class="steps">
+          <li>
+            <h3>Paste the proxy code into Google Apps Script and save</h3>
+            <p class="muted">The code includes your private key. The proxy rejects any request without it, so don’t share the code.</p>
+            <div class="actions">
+              <button class="btn soft" type="button" data-copy><svg class="icon"><use href="#i-copy"/></svg><span>Copy code</span></button>
+              <a class="btn" href="https://script.google.com/create" target="_blank" rel="noopener"><svg class="icon"><use href="#i-external"/></svg>Open Apps Script</a>
+            </div>
+          </li>
+          <li>
+            <h3>Deploy as a Web app</h3>
+            <p class="muted">Click <b>Deploy → New deployment → Web app</b>. Set Execute as <b>Me</b> and Who has access <b>Anyone</b>. On Google’s warning for your own script, click <b>Advanced → Go to… → Allow</b>.</p>
+          </li>
+          <li>
+            <h3>Paste the Web app URL</h3>
+            <div class="row">
+              <input id="proxy-url" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+              <button id="proxy-test" class="btn primary" type="button">Connect</button>
+            </div>
+            <p id="proxy-result" class="state" role="status"></p>
+          </li>
+        </ol>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

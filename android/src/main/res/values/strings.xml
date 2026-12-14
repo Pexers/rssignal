@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">RSSignal</string>
+    <string name="widget_description">Latest headlines on a topic, or from any feed</string>
+</resources>

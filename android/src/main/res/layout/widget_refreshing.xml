@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Renders the AnimatedVectorDrawable spinner at the exact same size as the static refresh icon. -->
+<ProgressBar xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="24dp"
+    android:layout_height="24dp"
+    android:indeterminate="true"
+    android:indeterminateDrawable="@drawable/refresh_spin"
+    android:indeterminateOnly="true"
+    android:maxHeight="24dp"
+    android:maxWidth="24dp"
+    android:minHeight="0dp"
+    android:minWidth="0dp" />

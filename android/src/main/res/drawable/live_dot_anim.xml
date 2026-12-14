@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="24dp"
+            android:height="24dp"
+            android:viewportWidth="24"
+            android:viewportHeight="24">
+            <group
+                android:name="pulse"
+                android:pivotX="12"
+                android:pivotY="12">
+                <path
+                    android:name="pulse_ring"
+                    android:fillAlpha="0.50"
+                    android:fillColor="@color/signal"
+                    android:pathData="M12,7.5a4.5,4.5 0,1 0,0 9a4.5,4.5 0,1 0,0 -9z" />
+            </group>
+            <path
+                android:name="halo"
+                android:fillAlpha="0.22"
+                android:fillColor="@color/signal"
+                android:pathData="M12,4.4a7.6,7.6 0,1 0,0 15.2a7.6,7.6 0,1 0,0 -15.2z" />
+            <path
+                android:name="core"
+                android:fillColor="@color/signal"
+                android:pathData="M12,7.5a4.5,4.5 0,1 0,0 9a4.5,4.5 0,1 0,0 -9z" />
+        </vector>
+    </aapt:attr>
+    <target android:name="pulse">
+        <aapt:attr name="android:animation">
+            <set android:ordering="together">
+                <objectAnimator
+                    android:duration="2400"
+                    android:interpolator="@android:interpolator/decelerate_cubic"
+                    android:propertyName="scaleX"
+                    android:repeatCount="infinite"
+                    android:valueFrom="1.0"
+                    android:valueTo="2.45"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="2400"
+                    android:interpolator="@android:interpolator/decelerate_cubic"
+                    android:propertyName="scaleY"
+                    android:repeatCount="infinite"
+                    android:valueFrom="1.0"
+                    android:valueTo="2.45"
+                    android:valueType="floatType" />
+            </set>
+        </aapt:attr>
+    </target>
+    <target android:name="pulse_ring">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="2400"
+                android:interpolator="@android:interpolator/decelerate_cubic"
+                android:propertyName="fillAlpha"
+                android:repeatCount="infinite"
+                android:valueFrom="0.50"
+                android:valueTo="0.0"
+                android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+</animated-vector>

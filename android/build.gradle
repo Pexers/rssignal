@@ -1,0 +1,89 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+def keystore = file('keystore.jks')
+
+android {
+    namespace = 'com.pexers.rssignal'
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
+
+    defaultConfig {
+        applicationId = 'com.pexers.rssignal'
+        minSdk = 26
+        targetSdk = 37
+        versionCode = providers.environmentVariable('VERSION_CODE')
+            .filter { !it.isBlank() }
+            .map { it.toInteger() }
+            .orElse(2)
+            .get()
+        versionName = '1.0.0'
+    }
+    signingConfigs {
+        release {
+            storeFile = keystore
+            storePassword = System.getenv('SIGNING_STORE_PASSWORD')
+            keyAlias = System.getenv('SIGNING_KEY_ALIAS')
+            keyPassword = System.getenv('SIGNING_KEY_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            if (keystore.exists()) signingConfig = signingConfigs.release
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            applicationIdSuffix = '.debug'
+        }
+    }
+    buildFeatures {
+        compose = true
+    }
+    packaging {
+        jniLibs {
+            // Compose's transitive androidx.graphics:graphics-path ships pre-stripped (no .symtab/.debug_*);
+            // skip NDK stripping so release builds don't require the NDK or warn.
+            keepDebugSymbols += '**/libandroidx.graphics.path.so'
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    // The parser tests read the same fixtures as the web and core tests.
+    sourceSets.test.resources.srcDirs += rootProject.file('fixtures')
+    // WidgetScreenshotTest inflates Glance's layouts.
+    testOptions.unitTests {
+        includeAndroidResources = true
+        all {
+            // Robolectric's native runtime and Glance's shaded protobuf run on the host JDK 25 in unit tests.
+            jvmArgs '--enable-native-access=ALL-UNNAMED', '--sun-misc-unsafe-memory-access=allow'
+        }
+    }
+}
+
+dependencies {
+    implementation project(':shared')
+    implementation libs.core.ktx
+    implementation libs.kotlinx.coroutines.android
+    implementation libs.kotlinx.coroutines.play.services
+    implementation platform(libs.compose.bom)
+    implementation libs.compose.material3
+    implementation libs.compose.ui.tooling.preview
+    debugImplementation libs.compose.ui.tooling
+    implementation libs.activity.compose
+    implementation libs.glance.appwidget
+    implementation libs.glance.material3
+    implementation libs.work.runtime
+    implementation libs.play.services.auth
+    implementation libs.okhttp
+    implementation libs.reorderable
+
+    testImplementation libs.junit
+    testImplementation libs.robolectric
+}

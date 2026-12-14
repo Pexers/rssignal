@@ -1,0 +1,34 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+}
+
+kotlin {
+    jvm {
+        compilerOptions.jvmTarget = JvmTarget.JVM_17
+    }
+    js {
+        browser()
+        useEsModules()
+        binaries.executable()
+    }
+    compilerOptions {
+        optIn.add('kotlin.time.ExperimentalTime')
+        optIn.add('kotlin.js.ExperimentalJsExport')
+    }
+    sourceSets {
+        jvmMain.dependencies {
+            compileOnly libs.org.json // Part of Android.
+        }
+        jvmTest.dependencies {
+            implementation libs.kotlin.test
+            implementation libs.org.json
+        }
+    }
+}
+
+// The JVM tests read the same fixtures as the web and Android tests.
+tasks.named('jvmTest') {
+    systemProperty 'fixtures', rootProject.file('fixtures').absolutePath
+}

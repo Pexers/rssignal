@@ -1,0 +1,11 @@
+{
+  "version": 4,
+  "updated": "2026-12-13T00:00:00.000Z",
+  "feeds": [
+    { "id": "c1im4te", "name": "Climate Change", "type": "topic", "query": "climate change", "lang": "en-US", "sort": "date" },
+    { "id": "st0ckmkt", "name": "Stock Market", "type": "topic", "query": "stock market", "lang": "pt-PT", "sort": "relevance" },
+    { "id": "hackern3ws", "name": "Hacker News", "type": "url", "url": "https://hnrss.org/frontpage" }
+  ],
+  "settings": { "maxItems": 20, "refreshMinutes": 60 },
+  "hidden": [{ "source": "Reuters" }, { "source": "github.com", "feed": "hackern3ws" }]
+}

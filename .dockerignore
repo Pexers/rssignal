@@ -1,0 +1,10 @@
+.git
+node_modules
+android
+**/build
+.gradle
+.kotlin
+local.properties
+web/core
+.github
+fastlane

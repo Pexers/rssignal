@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Deep smoked glass with a subtle diagonal specular sheen and luminous edge. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <corners android:radius="26dp" />
+    <gradient android:angle="315" android:startColor="#CC2B303E" android:centerColor="#BA161922" android:endColor="#C40D0F15" />
+    <stroke android:width="1dp" android:color="#40FFFFFF" />
+</shape>

@@ -1,0 +1,18 @@
+[
+  {
+    "feed": { "type": "topic", "query": "climate change", "lang": "en-US", "sort": "date" },
+    "url": "https://news.google.com/rss/search?q=climate%20change&hl=en-US&gl=US&ceid=US:en"
+  },
+  {
+    "feed": { "type": "topic", "query": "stock market", "lang": "pt-PT", "sort": "relevance" },
+    "url": "https://news.google.com/rss/search?q=stock%20market&hl=pt-PT&gl=PT&ceid=PT:pt-150"
+  },
+  {
+    "feed": { "type": "topic", "query": "\"São Paulo\" & clima", "lang": "pt-BR", "sort": "date" },
+    "url": "https://news.google.com/rss/search?q=%22S%C3%A3o%20Paulo%22%20%26%20clima&hl=pt-BR&gl=BR&ceid=BR:pt-419"
+  },
+  {
+    "feed": { "type": "url", "url": "https://hnrss.org/frontpage" },
+    "url": "https://hnrss.org/frontpage"
+  }
+]

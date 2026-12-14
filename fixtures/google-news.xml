@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+<channel>
+<generator>NFE/5.0</generator>
+<title>"climate change" - Google News</title>
+<link>https://news.google.com/search?q=climate+change&amp;hl=en-US&amp;gl=US&amp;ceid=US:en</link>
+<language>en-US</language>
+<item>
+<title>Global temperatures hit new record - The Daily Planet</title>
+<link>https://news.google.com/rss/articles/CBMiAAA?oc=5</link>
+<guid isPermaLink="false">CBMiAAA</guid>
+<pubDate>Fri, 11 Dec 2026 09:30:00 GMT</pubDate>
+<description>&lt;a href="https://news.google.com/rss/articles/CBMiAAA?oc=5"&gt;Global temperatures hit new record&lt;/a&gt;</description>
+<source url="https://dailyplanet.example">The Daily Planet</source>
+</item>
+<item>
+<title><![CDATA[Cities & coasts: "adapt now" says report - Example Times]]></title>
+<link>https://news.google.com/rss/articles/CBMiBBB?oc=5</link>
+<pubDate>Sat, 12 Dec 2026 18:05:00 GMT</pubDate>
+<source url="https://times.example">Example Times</source>
+</item>
+<item>
+<title>Café growers face drier seasons &#8211; study - Le Journal</title>
+<link>https://news.google.com/rss/articles/CBMiCCC?oc=5</link>
+<pubDate>Thu, 10 Dec 2026 07:00:00 GMT</pubDate>
+<source url="https://journal.example">Le Journal</source>
+</item>
+</channel>
+</rss>

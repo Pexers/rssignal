@@ -1,0 +1,13 @@
+RSSignal puts the news you care about on your home screen.
+
+Follow topics as live Google News searches, or any RSS or Atom feed, and read the latest headlines in a frosted-glass widget. Step between feeds with the arrows and tap a headline to read it.
+
+<b>Features</b>
+• <b>Topics from a search:</b> type a topic, or share a Google News search link. Pick the language and sort by newest or relevance.
+• <b>Any feed:</b> paste an RSS or Atom link, or share it to the app.
+• <b>Hide sources:</b> tap ⋮ on a headline to stop seeing news from it, in one feed or in all. Unhide it any time in the app.
+• <b>One list everywhere:</b> connect Google Drive and your feeds stay in sync with the web app at pexers.github.io/rssignal.
+• <b>Private by design:</b> no sign-up, no ads, no tracking and no servers of ours. The app talks to the news sites and your own Google Drive directly.
+• <b>Light and dark:</b> follows your system theme.
+
+RSSignal is open source.

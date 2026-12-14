@@ -1,0 +1,447 @@
+package com.pexers.rssignal.widget
+
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.text.format.DateUtils
+import android.widget.RemoteViews
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import androidx.glance.ColorFilter
+import androidx.glance.GlanceId
+import androidx.glance.GlanceModifier
+import androidx.glance.GlanceTheme
+import androidx.glance.Image
+import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
+import androidx.glance.action.Action
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
+import androidx.glance.action.actionStartActivity
+import androidx.glance.action.clickable
+import androidx.glance.appwidget.AndroidRemoteViews
+import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.appwidget.appWidgetBackground
+import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.lazy.LazyColumn
+import androidx.glance.appwidget.lazy.items
+import androidx.glance.appwidget.provideContent
+import androidx.glance.background
+import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
+import androidx.glance.layout.Column
+import androidx.glance.layout.Row
+import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
+import androidx.glance.layout.padding
+import androidx.glance.layout.size
+import androidx.glance.layout.width
+import androidx.glance.material3.ColorProviders
+import androidx.glance.state.GlanceStateDefinition
+import androidx.glance.text.FontWeight
+import androidx.glance.text.Text
+import androidx.glance.text.TextAlign
+import androidx.glance.text.TextStyle
+import com.pexers.rssignal.R
+import com.pexers.rssignal.app
+import com.pexers.rssignal.core.Config
+import com.pexers.rssignal.core.Feed
+import com.pexers.rssignal.core.SORT_DATE
+import com.pexers.rssignal.core.Topic
+import com.pexers.rssignal.core.visible
+import com.pexers.rssignal.data.Headlines
+import com.pexers.rssignal.data.Item
+import com.pexers.rssignal.data.RefreshWorker
+import com.pexers.rssignal.ui.DarkColors
+import com.pexers.rssignal.ui.HeadlineMenuActivity
+import com.pexers.rssignal.ui.LightColors
+import com.pexers.rssignal.ui.MainActivity
+import com.pexers.rssignal.ui.ReadActivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val MENU_FEED = ActionParameters.Key<String>(HeadlineMenuActivity.EXTRA_FEED)
+private val MENU_SOURCE = ActionParameters.Key<String>(HeadlineMenuActivity.EXTRA_SOURCE)
+private val MENU_LINK = ActionParameters.Key<String>(HeadlineMenuActivity.EXTRA_LINK)
+private val MENU_TITLE = ActionParameters.Key<String>(HeadlineMenuActivity.EXTRA_TITLE)
+private val COLORS = ColorProviders(light = LightColors, dark = DarkColors)
+
+/** One feed's headlines. Each widget remembers its own feed. */
+class FeedWidget : GlanceAppWidget() {
+    // Selection lives in Store (in-memory StateFlow + async SharedPreferences) to avoid DataStore disk I/O on every tap.
+    override val stateDefinition: GlanceStateDefinition<*>? = null
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val store = context.app.store
+        val sync = context.app.sync
+        val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
+        withContext(Dispatchers.IO) {
+            val selected = store.selectedFeed(widgetId)
+            val feeds = store.config.value.feeds
+            val current = feeds.firstOrNull { it.id == selected } ?: feeds.firstOrNull()
+            if (current != null) store.headlines(current.id)
+        }
+        context.app.scope.launch(Dispatchers.IO) { store.preloadHeadlines() }
+        provideContent {
+            val config by store.config.collectAsState()
+            val version by store.version.collectAsState()
+            val pending by sync.pending.collectAsState()
+            val read by store.read.collectAsState()
+            val selectedFeeds by store.selectedFeeds.collectAsState()
+            val refreshing = pending > 0
+            // Freeze displayed data during a refresh so mid-sync updates don't re-inflate and reset the spinner.
+            var snapshot by remember { mutableStateOf(Triple(config, version, read)) }
+            if (!refreshing) snapshot = Triple(config, version, read)
+            val (shownConfig, shownVersion, shownRead) = snapshot
+            val selected = selectedFeeds[widgetId]
+            val index = shownConfig.feeds.indexOfFirst { it.id == selected }.coerceAtLeast(0)
+            val feed = shownConfig.feeds.getOrNull(index)
+            val headlines = remember(feed?.id, shownVersion) { feed?.let { store.headlines(it.id) } }
+            val readSet = remember(shownRead) { shownRead.toSet() }
+            GlanceTheme(colors = COLORS) {
+                Content(shownConfig, feed, index, headlines, readSet, refreshing)
+            }
+        }
+    }
+
+    /** What the widget picker shows on Android 15+. Older versions show @drawable/widget_preview, a render of [Sample]. */
+    override suspend fun providePreview(context: Context, widgetCategory: Int) {
+        provideContent { Sample() }
+    }
+}
+
+/** Publishes the picker preview. Android rate-limits this, so it runs once per app version. */
+suspend fun publishWidgetPreview(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+    val store = context.app.store
+    val version = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+    if (store.widgetPreviewVersion == version) return
+    val result = runCatching { GlanceAppWidgetManager(context).setWidgetPreviews(FeedWidgetReceiver::class) }.getOrNull()
+    if (result == GlanceAppWidgetManager.SET_WIDGET_PREVIEWS_RESULT_SUCCESS) store.widgetPreviewVersion = version
+}
+
+class FeedWidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = FeedWidget()
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        RefreshWorker.schedule(context)
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        RefreshWorker.cancel(context)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        val store = context.app.store
+        appWidgetIds.forEach(store::removeWidgetSelection)
+    }
+}
+
+class PrevFeedAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) =
+        stepFeed(context, glanceId, -1)
+}
+
+class NextFeedAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) =
+        stepFeed(context, glanceId, 1)
+}
+
+private suspend fun stepFeed(context: Context, glanceId: GlanceId, delta: Int) {
+    val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(glanceId)
+    if (!context.app.store.stepSelectedFeed(widgetId, delta)) return
+    // With stateDefinition = null, update() skips DataStore, keeps active sessions warm, and wakes cold widgets.
+    FeedWidget().update(context, glanceId)
+}
+
+class RefreshAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        RefreshWorker.now(context)
+    }
+}
+
+@Composable
+internal fun Content(config: Config, feed: Feed?, activeIndex: Int, headlines: Headlines?, read: Set<String>, refreshing: Boolean) {
+    val now = System.currentTimeMillis()
+    val updated = headlines?.fetched?.takeIf { it > 0 }?.let { relativeTime(it, now) }
+    val all = headlines?.items.orEmpty()
+    val items = remember(config, feed?.id, headlines) {
+        if (feed != null && all.isNotEmpty()) config.visible(feed.id, all, Item::source, Item::link, Item::time) else emptyList()
+    }
+    val showPager = config.feeds.size > 1
+    Box(
+        GlanceModifier.fillMaxSize().appWidgetBackground().cornerRadius(26.dp)
+            .background(ImageProvider(R.drawable.widget_glass)),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            GlanceModifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 2.dp),
+        ) {
+            // Editorial header: full-width feed title + updated time on left, refresh pill alone on right.
+            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(
+                    GlanceModifier.defaultWeight().cornerRadius(14.dp)
+                        .clickable(actionStartActivity<MainActivity>())
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                ) {
+                    Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(GlanceModifier.padding(top = 1.dp), contentAlignment = Alignment.Center) {
+                            LiveDot()
+                        }
+                        Spacer(GlanceModifier.width(8.dp))
+                        Text(
+                            feed?.name ?: "RSSignal",
+                            style = TextStyle(GlanceTheme.colors.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                        )
+                    }
+                    if (updated != null) {
+                        Text(
+                            updated,
+                            GlanceModifier.padding(start = 24.dp, top = 2.dp),
+                            style = TextStyle(GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (feed != null) {
+                    Spacer(GlanceModifier.width(8.dp))
+                    Box(
+                        GlanceModifier.size(48.dp).background(ImageProvider(R.drawable.glass_pill)).cornerRadius(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (refreshing) {
+                            AndroidRemoteViews(RemoteViews(LocalContext.current.packageName, R.layout.widget_refreshing))
+                        } else {
+                            IconButton(R.drawable.ic_refresh, "Refresh", actionRunCallback<RefreshAction>(), width = 48.dp)
+                        }
+                    }
+                }
+            }
+            Spacer(GlanceModifier.height(8.dp))
+            Box(GlanceModifier.fillMaxWidth().height(1.dp).background(ImageProvider(R.drawable.glass_hairline))) {}
+            Spacer(GlanceModifier.height(8.dp))
+            Box(GlanceModifier.fillMaxWidth().defaultWeight().cornerRadius(16.dp)) {
+                when {
+                    feed == null -> Message("Open RSSignal to add a topic or feed.", actionStartActivity<MainActivity>(), showPager)
+                    all.isEmpty() && headlines?.error != null -> Message(headlines.error, actionRunCallback<RefreshAction>(), showPager)
+                    all.isEmpty() && (headlines == null || headlines.fetched == 0L) -> Message("Loading headlines…", actionRunCallback<RefreshAction>(), showPager)
+                    all.isEmpty() -> Message("No headlines right now.", actionRunCallback<RefreshAction>(), showPager)
+                    items.isEmpty() -> Message("Every headline here is from a source you hid.", actionStartActivity<MainActivity>(), showPager)
+                    else -> LazyColumn(GlanceModifier.fillMaxSize()) {
+                        items(items, itemId = { it.first.link.hashCode().toLong() }) { (item, source) ->
+                            Box(GlanceModifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                                Headline(item, source, feed.id, item.link in read, now)
+                            }
+                        }
+                        item { Spacer(GlanceModifier.height(if (showPager) 76.dp else 12.dp)) }
+                    }
+                }
+            }
+        }
+        if (showPager) {
+            FeedPager(config.feeds.size, activeIndex)
+        }
+    }
+}
+
+/** Centered thumb-friendly feed switcher capsule overlaid in a translucent bottom bar over the feed. */
+@Composable
+private fun FeedPager(feedCount: Int, activeIndex: Int) {
+    Row(
+        GlanceModifier.fillMaxWidth()
+            .background(ImageProvider(R.drawable.widget_pager_bar))
+            .padding(top = 18.dp, bottom = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            GlanceModifier.background(ImageProvider(R.drawable.pager_pill)).cornerRadius(24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(R.drawable.ic_prev, "Previous feed", actionRunCallback<PrevFeedAction>(), width = 56.dp)
+            PageDots(feedCount, activeIndex)
+            IconButton(R.drawable.ic_next, "Next feed", actionRunCallback<NextFeedAction>(), width = 56.dp)
+        }
+    }
+}
+
+@Composable
+private fun PageDots(feedCount: Int, activeIndex: Int) {
+    Row(GlanceModifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (feedCount <= 6) {
+            for (i in 0 until feedCount) {
+                if (i > 0) Spacer(GlanceModifier.width(5.dp))
+                Box(
+                    GlanceModifier
+                        .width(if (i == activeIndex) 18.dp else 6.dp)
+                        .height(6.dp)
+                        .background(ImageProvider(if (i == activeIndex) R.drawable.dot_active else R.drawable.dot_inactive)),
+                ) {}
+            }
+        } else {
+            Text(
+                "${activeIndex + 1}/$feedCount",
+                GlanceModifier.padding(horizontal = 4.dp),
+                style = TextStyle(GlanceTheme.colors.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveDot() {
+    val context = LocalContext.current
+    AndroidRemoteViews(RemoteViews(context.packageName, R.layout.widget_live_dot))
+}
+
+@Composable
+private fun IconButton(icon: Int, description: String, onClick: Action, width: Dp = 48.dp) {
+    Box(
+        GlanceModifier.width(width).height(48.dp).cornerRadius(24.dp).clickable(onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            ImageProvider(icon),
+            description,
+            GlanceModifier.size(24.dp),
+            colorFilter = ColorFilter.tint(GlanceTheme.colors.onBackground),
+        )
+    }
+}
+
+@Composable
+private fun Message(text: String, onClick: Action, showPager: Boolean) {
+    Box(
+        GlanceModifier.fillMaxSize().padding(bottom = if (showPager) 72.dp else 12.dp),
+    ) {
+        Box(
+            GlanceModifier.fillMaxSize().background(ImageProvider(R.drawable.glass_chip)).cornerRadius(16.dp).clickable(onClick).padding(16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text, style = TextStyle(GlanceTheme.colors.onSurfaceVariant, fontSize = 14.sp, textAlign = TextAlign.Center))
+        }
+    }
+}
+
+/**
+ * A headline opens its article through [ReadActivity], which marks it read: a small check at the bottom right.
+ * Its ⋮ button opens [HeadlineMenuActivity] with share, copy, read-state and hide-source actions.
+ */
+@Composable
+private fun Headline(item: Item, source: String, feedId: String, read: Boolean, now: Long) {
+    val context = LocalContext.current
+    val time = item.time.takeIf { it > 0 }?.let { relativeTime(it, now) }
+    val menu = actionStartActivity<HeadlineMenuActivity>(
+        actionParametersOf(
+            MENU_FEED to feedId,
+            MENU_SOURCE to source,
+            MENU_LINK to item.link,
+            MENU_TITLE to item.title,
+        ),
+    )
+    // Two rows sharing a 48dp right column so ⋮ stays a full touch target aligned above the read check.
+    Column(
+        GlanceModifier.fillMaxWidth().background(ImageProvider(R.drawable.glass_chip)).cornerRadius(16.dp)
+            .clickable(actionStartActivity(Intent(context, ReadActivity::class.java).setData(item.link.toUri())))
+            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+    ) {
+        Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                item.title,
+                GlanceModifier.defaultWeight(),
+                style = TextStyle(GlanceTheme.colors.onBackground, fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                maxLines = 3,
+            )
+            Slot(height = 48.dp, modifier = GlanceModifier.cornerRadius(24.dp).clickable(menu)) {
+                Image(
+                    ImageProvider(R.drawable.ic_more),
+                    "More options",
+                    GlanceModifier.size(22.dp),
+                    colorFilter = ColorFilter.tint(GlanceTheme.colors.onSurfaceVariant),
+                )
+            }
+        }
+        if (source.isNotEmpty() || time != null || read) {
+            Row(GlanceModifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
+                    if (source.isNotEmpty()) {
+                        Box(
+                            GlanceModifier.background(ImageProvider(R.drawable.glass_source_pill)).cornerRadius(100.dp)
+                                .padding(horizontal = 10.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                source,
+                                style = TextStyle(GlanceTheme.colors.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                            )
+                        }
+                    } else if (time != null) {
+                        Box(GlanceModifier.size(6.dp).background(ImageProvider(R.drawable.dot_active))) {}
+                    }
+                    if (time != null) {
+                        Text(
+                            time,
+                            GlanceModifier.padding(start = 8.dp),
+                            style = TextStyle(GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Slot(height = 24.dp) {
+                    if (read) Image(ImageProvider(R.drawable.ic_read), "Read", GlanceModifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Shared right-hand column so ⋮ (48dp touch target) aligns directly above the read checkmark. */
+@Composable
+private fun Slot(height: Dp, modifier: GlanceModifier = GlanceModifier, content: @Composable () -> Unit) {
+    Spacer(GlanceModifier.width(4.dp))
+    Box(modifier.width(48.dp).height(height), contentAlignment = Alignment.Center) { content() }
+}
+
+private fun relativeTime(time: Long, now: Long): String {
+    if (now - time < DateUtils.MINUTE_IN_MILLIS) return "Just now"
+    return DateUtils.getRelativeTimeSpanString(time, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+}
+
+/** Made-up headlines for the widget picker and the README screenshots (WidgetScreenshotTest). */
+@Composable
+internal fun Sample() {
+    val now = System.currentTimeMillis()
+    val minute = DateUtils.MINUTE_IN_MILLIS
+    val items = listOf(
+        Item("Solar generation sets new seasonal record across Europe", "https://example.com/1", "Energy Desk", now - 12 * minute),
+        Item("Grid-scale battery storage costs drop to record low", "https://example.com/2", "The Daily Planet", now - 47 * minute),
+        Item("Cities expand urban tree cover to cool summer streets", "https://example.com/3", "Metro Wire", now - 2 * 60 * minute),
+        Item("Offshore wind projects add capacity along Atlantic coast", "https://example.com/4", "Ocean Journal", now - 5 * 60 * minute),
+    )
+    val feed = Topic("sample", "Climate Change", "climate change", sort = SORT_DATE)
+    GlanceTheme(colors = COLORS) {
+        val config = Config(feeds = listOf(feed, feed.copy(id = "two"), feed.copy(id = "three")))
+        Content(config, feed, activeIndex = 0, Headlines(items, now - 2 * minute), read = setOf(items[1].link), refreshing = false)
+    }
+}
