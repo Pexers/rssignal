@@ -353,14 +353,13 @@ h1, h2, h3 { margin: 0; line-height: 1.25; }
 .icon-btn.danger { color: var(--danger); }
 .icon-btn.danger:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger); }
 .radios { display: flex; gap: 20px; margin-top: 4px; }
-.radios label { display: inline-flex; align-items: center; gap: 7px; font-size: 0.94rem; font-weight: 500; cursor: pointer; }
-.radios input { width: auto; margin: 0; accent-color: var(--accent); }
-select:disabled { color: var(--muted); background-color: var(--surface-2); opacity: 1; cursor: default; }
+.radios label { display: inline-flex; align-items: center; gap: 7px; font-size: 0.94rem; font-weight: 500; cursor: pointer; user-select: none; }
+.radios input { margin: 0; accent-color: var(--accent); cursor: pointer; }
 
 .field { display: flex; flex-direction: column; gap: 5px; margin: 14px 0 0; flex: 1; min-width: 0; }
 .field > span { font-weight: 600; font-size: 0.88rem; }
 .field small { font-weight: 400; color: var(--muted); }
-input, select {
+input:not([type="radio"]), select {
   width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px;
   background-color: var(--bg); transition: border-color 0.12s, background-color 0.12s;
 }
@@ -368,8 +367,8 @@ select {
   appearance: none; padding-right: 36px; cursor: pointer;
   background-image: var(--chevron); background-repeat: no-repeat; background-position: right 12px center; background-size: 16px;
 }
-input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; background-color: var(--surface); }
-input:disabled { color: var(--muted); background-color: var(--surface-2); opacity: 1; cursor: default; }
+input:not([type="radio"]):focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; background-color: var(--surface); }
+input:not([type="radio"]):disabled, select:disabled { color: var(--muted); background-color: var(--surface-2); opacity: 1; cursor: default; }
 .input-action { position: relative; display: flex; align-items: center; }
 .input-action input { padding-right: 40px; }
 .input-action .icon-btn { position: absolute; right: 3px; width: 32px; height: 32px; }
