@@ -3,6 +3,7 @@ package com.pexers.rssignal.data
 import android.accounts.Account
 import android.app.Activity
 import android.content.Context
+import android.util.Log
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
@@ -78,12 +79,16 @@ class Drive(
             when {
                 res.code == 401 -> throw DriveAuthException()
                 res.code == 404 -> null
-                !res.isSuccessful -> throw IOException("Google Drive sync failed.")
+                !res.isSuccessful -> {
+                    Log.w(TAG, "Drive request failed: HTTP ${res.code}")
+                    throw IOException("Google Drive sync failed.")
+                }
                 else -> read(res)
             }
         }
 
     companion object {
+        private const val TAG = "RSSignal"
         private const val FILE = "rssignal.json"
         private const val FILES = "https://www.googleapis.com/drive/v3/files"
         private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
@@ -115,13 +120,20 @@ class Drive(
         }
 
         /** Turns a Google Play Services authorization failure into a user-friendly message. */
-        fun authError(error: Throwable?): String = when {
-            error !is ApiException -> "Couldn’t connect to Google Drive."
-            error.statusCode == CommonStatusCodes.NETWORK_ERROR ->
-                "Couldn’t reach Google. Check your connection and try again."
-            error.statusCode == CommonStatusCodes.CANCELED ->
-                "Google Drive sign-in was canceled."
-            else -> "Couldn’t connect to Google Drive. Please try again."
+        fun authError(error: Throwable?): String {
+            if (error is ApiException) {
+                Log.w(TAG, "Drive authorization failed: code=${error.statusCode} msg=${error.status.statusMessage}", error)
+            } else if (error != null) {
+                Log.w(TAG, "Drive authorization failed", error)
+            }
+            return when {
+                error !is ApiException -> "Couldn’t connect to Google Drive."
+                error.statusCode == CommonStatusCodes.NETWORK_ERROR ->
+                    "Couldn’t reach Google. Check your connection and try again."
+                error.statusCode == CommonStatusCodes.CANCELED ->
+                    "Google Drive sign-in was canceled."
+                else -> "Couldn’t connect to Google Drive. Please try again."
+            }
         }
     }
 }

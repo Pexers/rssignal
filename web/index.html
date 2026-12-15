@@ -185,9 +185,19 @@
         <button class="icon-btn" value="close" aria-label="Close"><svg class="icon"><use href="#i-close"/></svg></button>
       </header>
       <p class="muted">Sync your feeds across devices. RSSignal only saves one private file in your Drive.</p>
-      <p id="drive-state" class="state"></p>
+      <div class="status-card">
+        <div class="status-row">
+          <span class="status-label">Status</span>
+          <span id="drive-status" class="status-pill"><span class="status-dot" aria-hidden="true"></span><span></span></span>
+        </div>
+        <div class="status-row">
+          <span id="drive-detail-label" class="status-label">Storage</span>
+          <span id="drive-detail" class="status-value"></span>
+        </div>
+      </div>
+      <p id="drive-state" class="state" role="status"></p>
       <footer class="dialog-foot">
-        <div class="left"><button id="drive-disconnect" class="btn danger" type="button">Disconnect</button></div>
+        <div class="left"><button id="drive-disconnect" class="btn subtle danger" type="button">Disconnect</button></div>
         <button id="drive-sync" class="btn primary" type="button">Sync now</button>
         <button id="drive-connect" class="btn primary" type="button">Connect</button>
       </footer>
@@ -203,18 +213,18 @@
 
       <div id="proxy-done" hidden>
         <p class="muted">Feeds load through your private Google Apps Script proxy.</p>
-        <div class="proxy-card">
-          <div class="proxy-row">
-            <span class="proxy-label">Status</span>
-            <span id="proxy-status" class="proxy-status ok"><span class="status-dot" aria-hidden="true"></span><span>Connected</span></span>
+        <div class="status-card">
+          <div class="status-row">
+            <span class="status-label">Status</span>
+            <span id="proxy-status" class="status-pill ok"><span class="status-dot" aria-hidden="true"></span><span>Connected</span></span>
           </div>
-          <div class="proxy-row">
-            <span class="proxy-label">Endpoint</span>
-            <code id="proxy-endpoint" class="proxy-value"></code>
+          <div class="status-row">
+            <span class="status-label">Endpoint</span>
+            <code id="proxy-endpoint" class="status-value"></code>
           </div>
-          <div class="proxy-row">
-            <span class="proxy-label">Private key</span>
-            <code id="proxy-key" class="proxy-value"></code>
+          <div class="status-row">
+            <span class="status-label">Private key</span>
+            <code id="proxy-key" class="status-value"></code>
           </div>
         </div>
         <p id="proxy-done-result" class="state" role="status"></p>
@@ -223,7 +233,7 @@
           <button class="btn primary" type="button" data-copy><svg class="icon"><use href="#i-copy"/></svg><span>Copy new code</span></button>
         </div>
         <footer class="dialog-foot">
-          <div class="left"><button id="proxy-remove" class="btn danger" type="button">Remove proxy</button></div>
+          <div class="left"><button id="proxy-remove" class="btn subtle danger" type="button">Remove proxy</button></div>
           <button class="btn" type="button" data-copy><svg class="icon"><use href="#i-copy"/></svg><span>Copy code</span></button>
           <button id="proxy-check" class="btn primary" type="button">Test</button>
         </footer>

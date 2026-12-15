@@ -657,20 +657,45 @@ function scheduleSync() {
   syncTimer = setTimeout(() => sync(), 1500);
 }
 
+function syncTime(t) {
+  if (!t) return 'Not synced yet';
+  return Math.abs(Date.now() - t) < 60_000 ? 'Just now' : ago(t);
+}
+
+function setStatus(id, tone, label) {
+  const s = $(id);
+  s.className = 'status-pill' + (tone ? ` ${tone}` : '');
+  s.lastElementChild.textContent = label;
+}
+
 function renderDrive() {
   const m = meta();
-  const state = $('drive-state');
   const connected = !!m.driveConnected;
+  const expired = connected && !hasDriveToken();
   $('drive-connect').hidden = connected;
   $('drive-sync').hidden = !connected;
   $('drive-disconnect').hidden = !connected;
   $('drive-sync').disabled = syncing;
-  state.className = 'state' + (m.driveError ? ' error' : '');
-  state.textContent = syncing ? 'Syncing…'
-    : m.driveError ? m.driveError
-    : connected && !hasDriveToken() ? 'Session expired. Select Sync now to reconnect.'
-    : connected ? (m.lastSync ? `Synced ${ago(m.lastSync)}.` : 'Connected.')
-    : 'Not connected. Feeds are saved on this device only.';
+  $('drive-sync').textContent = syncing ? 'Syncing…' : expired ? 'Sign in' : 'Sync now';
+
+  if (syncing) setStatus('drive-status', 'busy', 'Syncing…');
+  else if (m.driveError) setStatus('drive-status', 'error', 'Sync error');
+  else if (expired) setStatus('drive-status', '', 'Sign-in needed');
+  else if (connected) setStatus('drive-status', 'ok', m.lastSync ? 'Synced' : 'Connected');
+  else setStatus('drive-status', '', 'Not connected');
+
+  $('drive-detail-label').textContent = connected ? 'Last sync' : 'Storage';
+  const detail = $('drive-detail');
+  detail.textContent = connected ? syncTime(m.lastSync) : 'This device only';
+  detail.className = 'status-value' + (connected && m.lastSync ? '' : ' muted');
+
+  const state = $('drive-state');
+  state.className = 'state' + (m.driveError ? ' error' : expired ? ' muted' : '');
+  state.textContent = m.driveError
+    ? m.driveError
+    : expired && !syncing
+      ? 'Session expired. Sign in to keep syncing.'
+      : '';
 }
 
 // ---------- Browser proxy ----------
@@ -698,9 +723,7 @@ function openProxy() {
 }
 
 function setProxyStatus(ok, label) {
-  const s = $('proxy-status');
-  s.className = 'proxy-status ' + (ok ? 'ok' : 'error');
-  s.lastElementChild.textContent = label;
+  setStatus('proxy-status', ok ? 'ok' : 'error', label);
 }
 
 function renderProxy(message = '', ok = true) {
