@@ -24,7 +24,7 @@ function loadGis() {
 
 function savedToken() {
   try {
-    const t = JSON.parse(sessionStorage.getItem(TOKEN));
+    const t = JSON.parse(localStorage.getItem(TOKEN));
     return t && t.expires > Date.now() + 60000 ? t.value : null;
   } catch { return null; }
 }
@@ -46,7 +46,7 @@ export async function connect(clientId, interactive = true) {
           reject(new Error(r.error === 'access_denied' || !r.error ? 'Google Drive permission was not allowed.' : 'Google sign-in failed. Please try again.'));
           return;
         }
-        sessionStorage.setItem(TOKEN, JSON.stringify({ value: r.access_token, expires: Date.now() + r.expires_in * 1000 }));
+        localStorage.setItem(TOKEN, JSON.stringify({ value: r.access_token, expires: Date.now() + r.expires_in * 1000 }));
         resolve();
       },
       error_callback: (e) => reject(new Error(e.type === 'popup_closed' ? 'You closed the sign-in window.' : 'Google sign-in failed.')),
@@ -57,7 +57,7 @@ export async function connect(clientId, interactive = true) {
 
 export async function disconnect() {
   const token = savedToken();
-  sessionStorage.removeItem(TOKEN);
+  localStorage.removeItem(TOKEN);
   fileId = null;
   if (token) {
     await loadGis();
@@ -75,7 +75,7 @@ async function api(url, options = {}) {
     throw new Error('Couldn’t reach Google Drive.');
   }
   if (res.status === 401) {
-    sessionStorage.removeItem(TOKEN);
+    localStorage.removeItem(TOKEN);
     throw Object.assign(new Error('Sign in to Google Drive again.'), { auth: true });
   }
   if (!res.ok) throw new Error('Couldn’t sync with Google Drive. Please try again.');

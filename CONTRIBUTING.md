@@ -63,8 +63,9 @@ The config (feeds, settings, proxy, hidden sources) is `rssignal.json` in the ap
 
 - Every edit stamps the config with the time; when the local and Drive copies differ, the newest wins as a whole.
 - The first sync on a device merges both lists (feeds and hidden sources), so connecting a new device never drops anything.
-- **Android** pulls when the app opens, when the widget refreshes and on its refresh schedule, and pushes right after each edit.
-- **Web** pulls on load, every 2 minutes while the tab is visible and when you come back to it, and pushes a moment after each edit. Its Google sign-in lasts an hour; after that, **Sync now** in the Drive dialog (cloud button) resumes syncing.
+- **Android** pushes local edits after a 5-second debounce (retrying automatically when back online), pulls on app open if the last sync is older than 30 minutes, and checks Drive once a day in the background while widgets are active.
+- **Web** pushes local edits after a 5-second debounce, pulls on load or returning to the tab if the last sync is older than 30 minutes (no background polling), and keeps its 1-hour Google sign-in token in `localStorage` across tabs; after it expires, **Sign in** in the Drive dialog resumes syncing.
+- **Sync now** in either app's Drive dialog always syncs immediately.
 
 Two devices editing while offline at the same time: the later edit wins as a whole.
 

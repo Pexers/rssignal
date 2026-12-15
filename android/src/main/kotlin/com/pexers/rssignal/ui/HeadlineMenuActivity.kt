@@ -40,6 +40,8 @@ import androidx.glance.appwidget.updateAll
 import com.pexers.rssignal.R
 import com.pexers.rssignal.app
 import com.pexers.rssignal.core.hide
+import com.pexers.rssignal.data.RefreshWorker
+import com.pexers.rssignal.data.Sync
 import com.pexers.rssignal.widget.FeedWidget
 import kotlinx.coroutines.launch
 
@@ -81,10 +83,11 @@ class HeadlineMenuActivity : ComponentActivity() {
 
         fun hide(everywhere: Boolean) {
             app.store.edit { it.hide(source, if (everywhere) null else feed.id) }
-            // Redraw right away so the headline disappears, then sync the change.
-            app.scope.launch {
-                FeedWidget().updateAll(app)
-                app.sync.run()
+            // Redraw right away so the headline disappears, then debounce the Drive push.
+            app.scope.launch { FeedWidget().updateAll(app) }
+            if (app.store.driveConnected) {
+                app.sync.schedulePush()
+                RefreshWorker.pushPending(app, Sync.EDIT_DEBOUNCE)
             }
             finish()
         }

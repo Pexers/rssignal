@@ -8,7 +8,8 @@ import { loadConfig, saveConfig, loadItems, saveItems, clearItems, meta, setMeta
 import { fetchFeeds, callProxy, PROXY_VERSION, PROXY_BAD_KEY } from './lib/fetch.js';
 
 const STALE = 10 * 60 * 1000;
-const PULL_EVERY = 2 * 60 * 1000;
+const EDIT_DEBOUNCE = 5 * 1000;
+const OPEN_COOLDOWN = 30 * 60 * 1000;
 const LIVE_TICK = 60 * 1000;
 const LANGUAGES = languages();
 const SORTS = sorts();
@@ -356,6 +357,7 @@ function commit() {
   config = touch(config);
   saveConfig(config);
   clearItems(config.feeds.map((f) => f.id));
+  if (meta().driveConnected) setMeta({ driveDirty: true });
   render();
   scheduleSync();
 }
@@ -609,12 +611,19 @@ function renderHidden() {
 let drive;
 const loadDrive = () => (drive ??= import('./lib/drive.js'));
 const hasDriveToken = () => {
-  try { const t = JSON.parse(sessionStorage.getItem('rssignal:drive-token')); return !!t && t.expires > Date.now() + 60000; } catch { return false; }
+  try { const t = JSON.parse(localStorage.getItem('rssignal:drive-token')); return !!t && t.expires > Date.now() + 60000; } catch { return false; }
 };
+
+function shouldAutoSync() {
+  const m = meta();
+  if (!GOOGLE_CLIENT_ID || !m.driveConnected || !hasDriveToken()) return false;
+  return !!m.driveDirty || !m.lastSync || Date.now() - m.lastSync >= OPEN_COOLDOWN;
+}
 
 async function sync(interactive = false) {
   if (!GOOGLE_CLIENT_ID) return;
   if (syncing) { syncAgain = true; return; }
+  clearTimeout(syncTimer);
   const d = await loadDrive();
   syncing = true;
   renderDriveButton();
@@ -633,7 +642,7 @@ async function sync(interactive = false) {
     if (config !== local) { syncAgain = true; return; }
     config = next;
     saveConfig(config);
-    setMeta({ driveConnected: true, lastSync: Date.now(), driveError: null });
+    setMeta({ driveConnected: true, lastSync: Date.now(), driveDirty: false, driveError: null });
     if (JSON.stringify(config.feeds) !== before) {
       clearItems(config.feeds.map((f) => f.id));
       refresh(true);
@@ -647,14 +656,14 @@ async function sync(interactive = false) {
     syncing = false;
     render();
     renderDrive();
-    if (syncAgain) { syncAgain = false; sync(); }
+    if (syncAgain) { syncAgain = false; scheduleSync(); }
   }
 }
 
 function scheduleSync() {
   if (!GOOGLE_CLIENT_ID || !meta().driveConnected || !hasDriveToken()) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => sync(), 1500);
+  syncTimer = setTimeout(() => sync(), EDIT_DEBOUNCE);
 }
 
 function syncTime(t) {
@@ -694,7 +703,7 @@ function renderDrive() {
   state.textContent = m.driveError
     ? m.driveError
     : expired && !syncing
-      ? 'Session expired. Sign in to keep syncing.'
+      ? (m.driveDirty ? 'You have unsynced changes. Sign in to sync them.' : 'Session expired. Sign in to keep syncing.')
       : '';
 }
 
@@ -929,8 +938,9 @@ function init() {
   $('drive-connect').onclick = () => sync(true);
   $('drive-sync').onclick = () => sync(true);
   $('drive-disconnect').onclick = async () => {
+    clearTimeout(syncTimer);
     await (await loadDrive()).disconnect();
-    setMeta({ driveConnected: false, lastSync: null, driveError: null });
+    setMeta({ driveConnected: false, lastSync: null, driveDirty: false, driveError: null });
     render();
     renderDrive();
   };
@@ -954,11 +964,12 @@ function init() {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (hasDriveToken()) sync();
+    if (shouldAutoSync()) sync();
     refresh();
   });
-  // Picks up changes made on other devices while this tab stays open.
-  setInterval(() => { if (document.visibilityState === 'visible' && hasDriveToken()) sync(); }, PULL_EVERY);
+  addEventListener('online', () => {
+    if (GOOGLE_CLIENT_ID && meta().driveConnected && meta().driveDirty && hasDriveToken()) sync();
+  });
   // Auto-refreshes feeds on the configured interval and keeps relative timestamps fresh.
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;
@@ -971,16 +982,17 @@ function init() {
       return !e || Date.now() - e.fetched >= refreshMs();
     })) refresh(true);
   }, LIVE_TICK);
-  // Another tab changed the config or cached headlines.
+  // Another tab changed the config, Drive session, or cached headlines.
   addEventListener('storage', (e) => {
     invalidateCache(e.key);
     if (e.key === 'rssignal:config') { config = loadConfig(); render(); }
+    else if (e.key === 'rssignal:drive-token' || e.key === 'rssignal:meta') { renderDriveButton(); renderDrive(); }
     else if (!e.key || e.key.startsWith('rssignal:items:') || e.key === 'rssignal:read') render();
   });
 
   render();
   refresh();
-  if (GOOGLE_CLIENT_ID && meta().driveConnected && hasDriveToken()) sync();
+  if (shouldAutoSync()) sync();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 }
 

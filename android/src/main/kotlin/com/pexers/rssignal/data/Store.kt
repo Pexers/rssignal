@@ -86,9 +86,10 @@ class Store(context: Context) {
         _read.value = next
     }
 
-    /** Applies a local edit. The caller then syncs, so the edit reaches Drive. */
+    /** Applies a local edit. The caller schedules a debounced Drive push. */
     fun edit(change: (Config) -> Config) = synchronized(this) {
         write(change(_config.value).touched())
+        if (driveConnected) driveDirty = true
     }
 
     /** Stores what a sync decided, unless the user edited meanwhile (that edit syncs next). */
@@ -165,6 +166,11 @@ class Store(context: Context) {
     var synced: Boolean
         get() = prefs.getBoolean("synced", false)
         set(value) = prefs.edit { putBoolean("synced", value) }
+
+    /** True when local config edits haven't been pushed to Drive yet. */
+    var driveDirty: Boolean
+        get() = prefs.getBoolean("driveDirty", false)
+        set(value) = prefs.edit { putBoolean("driveDirty", value) }
 
     var lastSync: Long
         get() = prefs.getLong("lastSync", 0)

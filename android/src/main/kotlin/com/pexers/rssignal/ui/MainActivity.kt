@@ -103,7 +103,9 @@ import com.pexers.rssignal.core.language
 import com.pexers.rssignal.core.sort
 import com.pexers.rssignal.core.unhide
 import com.pexers.rssignal.data.Drive
+import com.pexers.rssignal.data.DrivePolicy
 import com.pexers.rssignal.data.RefreshWorker
+import com.pexers.rssignal.data.Sync
 import com.pexers.rssignal.widget.FeedWidgetReceiver
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableColumn
@@ -127,10 +129,18 @@ class MainActivity : ComponentActivity() {
         shared = sharedLink(intent)
     }
 
-    /** Picks up changes made on other devices. */
+    /** Picks up changes made on other devices after the cooldown, or flushes pending edits. */
     override fun onStart() {
         super.onStart()
-        app.sync.launch()
+        app.sync.launch(drive = DrivePolicy.ON_OPEN)
+    }
+
+    /** Ensures edits made right before closing the app still upload if the process dies during debounce. */
+    override fun onStop() {
+        super.onStop()
+        if (app.store.driveConnected && app.store.driveDirty) {
+            RefreshWorker.pushPending(app, Sync.EDIT_DEBOUNCE)
+        }
     }
 
     private fun sharedLink(intent: Intent): String? =
@@ -158,7 +168,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
     val app = context.app
     val store = app.store
     val config by store.config.collectAsState()
-    val pendingSync by app.sync.pending.collectAsState()
+    val driveSyncing by app.sync.driveSyncing.collectAsState()
     store.version.collectAsState().value
     val scope = rememberCoroutineScope()
 
@@ -192,7 +202,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
 
     fun edit(change: (Config) -> Config) {
         store.edit(change)
-        app.sync.launch()
+        app.sync.onLocalEdit()
     }
 
     fun finishAuth(authResult: AuthorizationResult, launchResolution: ((IntentSenderRequest) -> Unit)?) {
@@ -210,7 +220,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
                 store.driveConnected = true
                 store.syncError = null
                 store.changed()
-                app.sync.launch(force = true, initialToken = token)
+                app.sync.launch(force = true, drive = DrivePolicy.NOW, initialToken = token)
             } else {
                 driveError = "Couldn’t finish signing in to Google Drive. Please try again."
             }
@@ -232,7 +242,6 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
         }
     }
 
-    val driveSyncing = store.driveConnected && pendingSync > 0
     val driveDialogError = driveError ?: store.syncError.takeIf { store.driveConnected }
     val hasDriveError = driveDialogError != null
 
@@ -240,7 +249,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
         config = config,
         hasWidget = hasWidget,
         driveConnected = store.driveConnected,
-        driveSyncing = driveSyncing,
+        driveSyncing = store.driveConnected && driveSyncing,
         driveHasError = hasDriveError,
         onAdd = { adding = "" },
         onAddWidget = ::addWidget,
@@ -254,7 +263,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
     if (showDrive) {
         DriveDialog(
             connected = store.driveConnected,
-            syncing = driveSyncing,
+            syncing = store.driveConnected && driveSyncing,
             error = driveDialogError,
             lastSync = store.lastSync,
             onConnect = {
@@ -271,12 +280,15 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
             },
             onSyncNow = {
                 driveError = null
-                app.sync.launch(force = true)
+                app.sync.launch(force = true, drive = DrivePolicy.NOW)
             },
             onDisconnect = {
                 driveError = null
+                app.sync.cancelPendingPush()
+                RefreshWorker.cancelPendingPush(app)
                 store.driveConnected = false
                 store.driveAccount = null
+                store.driveDirty = false
                 store.synced = false
                 store.driveFileId = null
                 store.syncError = null

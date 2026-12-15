@@ -28,26 +28,87 @@ import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
+/** Decides when [Sync] should talk to Google Drive. */
+enum class DrivePolicy {
+    /** Always sync Drive now (first sign-in, manual Sync now). */
+    NOW,
+    /** Sync Drive when local edits are pending or [Sync.OPEN_COOLDOWN] has elapsed (app open). */
+    ON_OPEN,
+    /** Sync Drive when local edits are pending or [Sync.BACKGROUND_PULL_INTERVAL] has elapsed (widget background). */
+    BACKGROUND,
+    /** Sync Drive only when local edits are pending (debounced push / offline retry). */
+    IF_DIRTY,
+    /** Skip Drive and only refresh RSS headlines / widgets. */
+    NEVER,
+}
+
 /**
  * The one way data moves: Drive ⇄ local config (newest change wins, see core merge), then headlines, then widgets.
- * Runs are queued, so an edit made during a sync is pushed right after it.
+ * Local edits refresh headlines immediately and push to Drive after [EDIT_DEBOUNCE] so rapid edits coalesce into one call.
  */
 class Sync(private val app: App) {
     private val store get() = app.store
     private val mutex = Mutex()
     private val network = Dispatchers.IO.limitedParallelism(6)
     private val _pending = MutableStateFlow(0)
+    private val _driveSyncing = MutableStateFlow(false)
+    private val pushLock = Any()
+    private var pushJob: Job? = null
     @Volatile
     private var spinStarted = 0L
 
-    /** Syncs started or queued. The widget shows a spinner while this is above zero. */
+    /** Headline refreshes started or queued. The widget shows a spinner while this is above zero. */
     val pending: StateFlow<Int> = _pending.asStateFlow()
 
-    fun launch(force: Boolean = false, initialToken: String? = null): Job =
-        app.scope.launch { run(force, initialToken) }
+    /** True while talking to Google Drive. */
+    val driveSyncing: StateFlow<Boolean> = _driveSyncing.asStateFlow()
 
-    /** Syncs Drive when connected, then reloads headlines older than [STALE] (all of them with [force]). */
-    suspend fun run(force: Boolean = false, initialToken: String? = null) {
+    fun launch(
+        force: Boolean = false,
+        drive: DrivePolicy = DrivePolicy.ON_OPEN,
+        initialToken: String? = null,
+    ): Job = app.scope.launch { run(force, drive, initialToken) }
+
+    /** Refreshes newly added/stale headlines right away and debounces the Google Drive push by [EDIT_DEBOUNCE]. */
+    fun onLocalEdit() {
+        launch(force = false, drive = DrivePolicy.NEVER)
+        schedulePush()
+    }
+
+    /** Schedules a single Google Drive push after [EDIT_DEBOUNCE], resetting any earlier timer. */
+    fun schedulePush() {
+        if (!store.driveConnected) return
+        synchronized(pushLock) {
+            pushJob?.cancel()
+            pushJob = app.scope.launch {
+                delay(EDIT_DEBOUNCE)
+                pushPending()
+            }
+        }
+    }
+
+    fun cancelPendingPush() {
+        synchronized(pushLock) {
+            pushJob?.cancel()
+            pushJob = null
+        }
+    }
+
+    /** Pushes unsynced local edits to Drive; only refreshes headlines/widgets if Drive returned newer remote changes. */
+    suspend fun pushPending() {
+        val changed = mutex.withLock {
+            if (!shouldSyncDrive(DrivePolicy.IF_DIRTY)) return
+            syncDrive(null)
+        }
+        if (changed) run(force = false, drive = DrivePolicy.NEVER)
+    }
+
+    /** Syncs Drive per [drive], then reloads headlines older than [STALE] (all of them with [force]). */
+    suspend fun run(
+        force: Boolean = false,
+        drive: DrivePolicy = DrivePolicy.BACKGROUND,
+        initialToken: String? = null,
+    ) {
         val first = _pending.getAndUpdate { it + 1 } == 0
         if (first) {
             spinStarted = System.currentTimeMillis()
@@ -55,8 +116,8 @@ class Sync(private val app: App) {
         }
         try {
             mutex.withLock {
-                syncDrive(initialToken)
-                if (refresh(force)) syncDrive(null)
+                if (shouldSyncDrive(drive)) syncDrive(initialToken)
+                if (refresh(force)) schedulePush()
             }
             if (force) {
                 val elapsed = (System.currentTimeMillis() - spinStarted).coerceAtLeast(0L)
@@ -70,36 +131,58 @@ class Sync(private val app: App) {
         }
     }
 
-    private suspend fun syncDrive(initialToken: String?) {
-        if (!store.driveConnected) return
+    private fun shouldSyncDrive(policy: DrivePolicy, now: Long = System.currentTimeMillis()): Boolean =
+        shouldSyncDrive(
+            connected = store.driveConnected,
+            synced = store.synced,
+            dirty = store.driveDirty,
+            lastSync = store.lastSync,
+            now = now,
+            policy = policy,
+        )
+
+    /** Returns true when Drive returned a newer remote config that replaced the local one. */
+    private suspend fun syncDrive(initialToken: String?): Boolean {
+        if (!store.driveConnected) return false
+        _driveSyncing.value = true
         var token: String? = null
-        store.syncError = try {
-            token = initialToken ?: Drive.token(app, store.driveAccount) ?: throw DriveAuthException()
-            val drive = Drive(app.http, token, store)
-            val local = store.config.value
-            val (config, push) = merge(local, drive.read(), firstSync = !store.synced)
-            if (push) drive.write(config)
-            store.replace(local, config)
-            if (config.settings.refreshMinutes != local.settings.refreshMinutes) RefreshWorker.reschedule(app)
-            store.synced = true
-            store.lastSync = System.currentTimeMillis()
-            null
-        } catch (e: DriveAuthException) {
-            if (token != null) {
-                try {
-                    Identity.getAuthorizationClient(app).clearToken(ClearTokenRequest.builder().setToken(token).build()).await()
-                } catch (_: Exception) {
+        var remoteChanged = false
+        try {
+            store.syncError = try {
+                token = initialToken ?: Drive.token(app, store.driveAccount) ?: throw DriveAuthException()
+                val drive = Drive(app.http, token, store)
+                val local = store.config.value
+                val (config, push) = merge(local, drive.read(), firstSync = !store.synced)
+                if (push) drive.write(config)
+                val clean = store.replace(local, config)
+                remoteChanged = clean && config != local
+                if (clean) store.driveDirty = false
+                if (config.settings.refreshMinutes != local.settings.refreshMinutes) RefreshWorker.reschedule(app)
+                store.synced = true
+                store.lastSync = System.currentTimeMillis()
+                RefreshWorker.cancelPendingPush(app)
+                null
+            } catch (e: DriveAuthException) {
+                if (token != null) {
+                    try {
+                        Identity.getAuthorizationClient(app).clearToken(ClearTokenRequest.builder().setToken(token).build()).await()
+                    } catch (_: Exception) {
+                    }
                 }
+                e.message
+            } catch (e: ApiException) {
+                Drive.authError(e)
+            } catch (e: ConfigException) {
+                e.message
+            } catch (_: IOException) {
+                if (store.driveDirty) RefreshWorker.pushPending(app)
+                "Couldn’t reach Google Drive."
             }
-            e.message
-        } catch (e: ApiException) {
-            Drive.authError(e)
-        } catch (e: ConfigException) {
-            e.message
-        } catch (_: IOException) {
-            "Couldn’t reach Google Drive."
+            store.changed()
+        } finally {
+            _driveSyncing.value = false
         }
-        store.changed()
+        return remoteChanged
     }
 
     /** Returns true if links were renamed after their feed titles (an edit that Drive needs). */
@@ -140,7 +223,29 @@ class Sync(private val app: App) {
 
     companion object {
         const val STALE = 10 * 60 * 1000L
+        const val EDIT_DEBOUNCE = 5 * 1000L
+        const val OPEN_COOLDOWN = 30 * 60 * 1000L
+        const val BACKGROUND_PULL_INTERVAL = 24 * 60 * 60 * 1000L
         /** Matches the 800ms loop duration in res/drawable/refresh_spin.xml and web/app.js. */
         private const val SPIN_MS = 800L
+
+        internal fun shouldSyncDrive(
+            connected: Boolean,
+            synced: Boolean,
+            dirty: Boolean,
+            lastSync: Long,
+            now: Long,
+            policy: DrivePolicy,
+        ): Boolean {
+            if (!connected || policy == DrivePolicy.NEVER) return false
+            if (!synced) return true
+            return when (policy) {
+                DrivePolicy.NOW -> true
+                DrivePolicy.IF_DIRTY -> dirty
+                DrivePolicy.ON_OPEN -> dirty || now - lastSync >= OPEN_COOLDOWN
+                DrivePolicy.BACKGROUND -> dirty || now - lastSync >= BACKGROUND_PULL_INTERVAL
+                DrivePolicy.NEVER -> false
+            }
+        }
     }
 }

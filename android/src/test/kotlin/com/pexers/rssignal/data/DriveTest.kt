@@ -176,4 +176,39 @@ class DriveTest {
         reloaded.removeWidgetSelection(2)
         assertNull(reloaded.selectedFeed(2))
     }
+
+    @Test
+    fun drivePolicyRespectsCooldownBackgroundIntervalAndDirtyState() {
+        val t0 = 1_000_000_000L
+        // Disconnected or NEVER never syncs Drive.
+        assertFalse(Sync.shouldSyncDrive(connected = false, synced = true, dirty = true, lastSync = 0L, now = t0, policy = DrivePolicy.NOW))
+        assertFalse(Sync.shouldSyncDrive(connected = true, synced = false, dirty = true, lastSync = 0L, now = t0, policy = DrivePolicy.NEVER))
+
+        // First sync on a connected device always runs regardless of cooldown.
+        assertTrue(Sync.shouldSyncDrive(connected = true, synced = false, dirty = false, lastSync = t0, now = t0, policy = DrivePolicy.BACKGROUND))
+
+        // ON_OPEN skips within 30 min unless dirty, and runs once 30 min elapsed.
+        assertFalse(Sync.shouldSyncDrive(connected = true, synced = true, dirty = false, lastSync = t0, now = t0 + Sync.OPEN_COOLDOWN - 1, policy = DrivePolicy.ON_OPEN))
+        assertTrue(Sync.shouldSyncDrive(connected = true, synced = true, dirty = true, lastSync = t0, now = t0 + 1_000L, policy = DrivePolicy.ON_OPEN))
+        assertTrue(Sync.shouldSyncDrive(connected = true, synced = true, dirty = false, lastSync = t0, now = t0 + Sync.OPEN_COOLDOWN, policy = DrivePolicy.ON_OPEN))
+
+        // BACKGROUND skips within 24 h unless dirty, and runs once 24 h elapsed.
+        assertFalse(Sync.shouldSyncDrive(connected = true, synced = true, dirty = false, lastSync = t0, now = t0 + Sync.BACKGROUND_PULL_INTERVAL - 1, policy = DrivePolicy.BACKGROUND))
+        assertTrue(Sync.shouldSyncDrive(connected = true, synced = true, dirty = true, lastSync = t0, now = t0 + 1_000L, policy = DrivePolicy.BACKGROUND))
+        assertTrue(Sync.shouldSyncDrive(connected = true, synced = true, dirty = false, lastSync = t0, now = t0 + Sync.BACKGROUND_PULL_INTERVAL, policy = DrivePolicy.BACKGROUND))
+
+        // IF_DIRTY only syncs when local edits are pending; NOW always syncs.
+        assertFalse(Sync.shouldSyncDrive(connected = true, synced = true, dirty = false, lastSync = t0, now = t0 + Sync.BACKGROUND_PULL_INTERVAL, policy = DrivePolicy.IF_DIRTY))
+        assertTrue(Sync.shouldSyncDrive(connected = true, synced = true, dirty = true, lastSync = t0, now = t0, policy = DrivePolicy.IF_DIRTY))
+        assertTrue(Sync.shouldSyncDrive(connected = true, synced = true, dirty = false, lastSync = t0, now = t0, policy = DrivePolicy.NOW))
+
+        // Store marks driveDirty only on local edits while connected and persists it.
+        val context = RuntimeEnvironment.getApplication()
+        val store = Store(context)
+        store.edit { it.copy(feeds = listOf(Topic("f1", "Climate", "climate"))) }
+        assertFalse(store.driveDirty)
+        store.driveConnected = true
+        store.edit { it.copy(feeds = listOf(Topic("f1", "Climate", "climate"), Topic("f2", "Energy", "energy"))) }
+        assertTrue(Store(context).driveDirty)
+    }
 }
