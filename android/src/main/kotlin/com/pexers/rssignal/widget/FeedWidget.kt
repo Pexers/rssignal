@@ -253,7 +253,7 @@ internal fun Content(config: Config, feed: Feed?, activeIndex: Int, headlines: H
                                 Headline(item, source, feed.id, item.link in read, now)
                             }
                         }
-                        item { Spacer(GlanceModifier.height(if (showPager) 76.dp else 12.dp)) }
+                        item { Spacer(GlanceModifier.height(if (showPager) 80.dp else 12.dp)) }
                     }
                 }
             }
@@ -275,12 +275,12 @@ private fun FeedPager(feedCount: Int, activeIndex: Int) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
-            GlanceModifier.background(ImageProvider(R.drawable.pager_pill)).cornerRadius(24.dp),
+            GlanceModifier.background(ImageProvider(R.drawable.pager_pill)).cornerRadius(26.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(R.drawable.ic_prev, "Previous feed", actionRunCallback<PrevFeedAction>(), width = 56.dp)
+            IconButton(R.drawable.ic_prev, "Previous feed", actionRunCallback<PrevFeedAction>(), width = 62.dp, height = 52.dp, iconSize = 28.dp)
             PageDots(feedCount, activeIndex)
-            IconButton(R.drawable.ic_next, "Next feed", actionRunCallback<NextFeedAction>(), width = 56.dp)
+            IconButton(R.drawable.ic_next, "Next feed", actionRunCallback<NextFeedAction>(), width = 62.dp, height = 52.dp, iconSize = 28.dp)
         }
     }
 }
@@ -316,15 +316,22 @@ private fun LiveDot() {
 }
 
 @Composable
-private fun IconButton(icon: Int, description: String, onClick: Action, width: Dp = 48.dp) {
+private fun IconButton(
+    icon: Int,
+    description: String,
+    onClick: Action,
+    width: Dp = 48.dp,
+    height: Dp = 48.dp,
+    iconSize: Dp = 24.dp,
+) {
     Box(
-        GlanceModifier.width(width).height(48.dp).cornerRadius(24.dp).clickable(onClick),
+        GlanceModifier.width(width).height(height).cornerRadius(height / 2).clickable(onClick),
         contentAlignment = Alignment.Center,
     ) {
         Image(
             ImageProvider(icon),
             description,
-            GlanceModifier.size(24.dp),
+            GlanceModifier.size(iconSize),
             colorFilter = ColorFilter.tint(GlanceTheme.colors.onBackground),
         )
     }
@@ -333,7 +340,7 @@ private fun IconButton(icon: Int, description: String, onClick: Action, width: D
 @Composable
 private fun Message(text: String, onClick: Action, showPager: Boolean) {
     Box(
-        GlanceModifier.fillMaxSize().padding(bottom = if (showPager) 72.dp else 12.dp),
+        GlanceModifier.fillMaxSize().padding(bottom = if (showPager) 76.dp else 12.dp),
     ) {
         Box(
             GlanceModifier.fillMaxSize().background(ImageProvider(R.drawable.glass_chip)).cornerRadius(16.dp).clickable(onClick).padding(16.dp),

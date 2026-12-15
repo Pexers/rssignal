@@ -1,6 +1,8 @@
 package com.pexers.rssignal.ui
 
 import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +45,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -54,6 +58,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -76,6 +81,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.HapticFeedbackConstantsCompat
 import androidx.core.view.ViewCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.pexers.rssignal.R
@@ -96,6 +104,7 @@ import com.pexers.rssignal.core.sort
 import com.pexers.rssignal.core.unhide
 import com.pexers.rssignal.data.Drive
 import com.pexers.rssignal.data.RefreshWorker
+import com.pexers.rssignal.widget.FeedWidgetReceiver
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableColumn
 
@@ -158,7 +167,28 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
     var showDrive by rememberSaveable { mutableStateOf(false) }
     var showHidden by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showWidgetHelp by rememberSaveable { mutableStateOf(false) }
     var driveError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val widgetManager = remember(context) { AppWidgetManager.getInstance(context) }
+    val widgetProvider = remember(context) { ComponentName(context, FeedWidgetReceiver::class.java) }
+    var hasWidget by remember { mutableStateOf(widgetManager.getAppWidgetIds(widgetProvider).isNotEmpty()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasWidget = widgetManager.getAppWidgetIds(widgetProvider).isNotEmpty()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun addWidget() {
+        val pinned = widgetManager.isRequestPinAppWidgetSupported &&
+            widgetManager.requestPinAppWidget(widgetProvider, null, null)
+        if (!pinned) showWidgetHelp = true
+    }
 
     fun edit(change: (Config) -> Config) {
         store.edit(change)
@@ -203,22 +233,17 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
     }
 
     val driveSyncing = store.driveConnected && pendingSync > 0
-    val hasDriveError = driveError != null || (store.driveConnected && store.syncError != null)
-    val driveStatus = when {
-        driveError != null -> driveError!!
-        !store.driveConnected -> "Not connected. Feeds are saved on this device only."
-        store.syncError != null -> store.syncError!!
-        driveSyncing -> "Syncing…"
-        store.lastSync > 0 -> "Synced ${DateUtils.getRelativeTimeSpanString(store.lastSync)}."
-        else -> "Connected."
-    }
+    val driveDialogError = driveError ?: store.syncError.takeIf { store.driveConnected }
+    val hasDriveError = driveDialogError != null
 
     EditorScreen(
         config = config,
+        hasWidget = hasWidget,
         driveConnected = store.driveConnected,
         driveSyncing = driveSyncing,
         driveHasError = hasDriveError,
         onAdd = { adding = "" },
+        onAddWidget = ::addWidget,
         onSelectFeed = { editing = it.id },
         onMoveFeed = { from, to -> edit { c -> c.copy(feeds = c.feeds.toMutableList().apply { add(to, removeAt(from)) }) } },
         onOpenDrive = { showDrive = true },
@@ -230,8 +255,8 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
         DriveDialog(
             connected = store.driveConnected,
             syncing = driveSyncing,
-            hasError = hasDriveError,
-            message = driveStatus,
+            error = driveDialogError,
+            lastSync = store.lastSync,
             onConnect = {
                 scope.launch {
                     driveError = null
@@ -262,6 +287,21 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
                 if (!store.driveConnected) driveError = null
                 showDrive = false
             },
+        )
+    }
+
+    if (showWidgetHelp) {
+        AlertDialog(
+            onDismissRequest = { showWidgetHelp = false },
+            title = { Text("Add widget to home screen") },
+            text = {
+                Text(
+                    "Long-press an empty space on your home screen, open Widgets, then select RSSignal.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = { TextButton(onClick = { showWidgetHelp = false }) { Text("Got it") } },
         )
     }
 
@@ -316,10 +356,12 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
 @Composable
 private fun EditorScreen(
     config: Config,
+    hasWidget: Boolean,
     driveConnected: Boolean,
     driveSyncing: Boolean,
     driveHasError: Boolean,
     onAdd: () -> Unit,
+    onAddWidget: () -> Unit,
     onSelectFeed: (Feed) -> Unit,
     onMoveFeed: (Int, Int) -> Unit,
     onOpenDrive: () -> Unit,
@@ -356,6 +398,19 @@ private fun EditorScreen(
                                 shadowElevation = 6.dp,
                                 modifier = Modifier.widthIn(min = 228.dp),
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("Add widget", style = MaterialTheme.typography.bodyLarge) },
+                                    leadingIcon = {
+                                        Icon(
+                                            painterResource(R.drawable.ic_widgets),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+                                    onClick = { menuOpen = false; onAddWidget() },
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Settings", style = MaterialTheme.typography.bodyLarge) },
                                     leadingIcon = {
@@ -418,8 +473,14 @@ private fun EditorScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (!hasWidget) {
+                item {
+                    WidgetPromptCard(onAddWidget)
+                    if (config.feeds.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                }
+            }
             if (config.feeds.isEmpty()) {
-                item { Hint("Add a topic to follow the latest news, or paste a news feed link. Then add the RSSignal widget to your home screen.") }
+                item { Hint("Add a topic to follow the latest news, or paste a news feed link.") }
             } else {
                 item {
                     Text(
@@ -431,6 +492,42 @@ private fun EditorScreen(
                     )
                 }
                 item { FeedsList(config.feeds, onSelectFeed, onMoveFeed) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WidgetPromptCard(onAddWidget: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_widgets),
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Column(Modifier.weight(1f)) {
+                Text("Home screen widget", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Read your feeds right from your home screen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            FilledTonalButton(
+                onClick = onAddWidget,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text("Add")
             }
         }
     }
@@ -518,13 +615,14 @@ private fun FeedsList(feeds: List<Feed>, onSelect: (Feed) -> Unit, onMove: (Int,
 private fun DriveDialog(
     connected: Boolean,
     syncing: Boolean,
-    hasError: Boolean,
-    message: String,
+    error: String?,
+    lastSync: Long,
     onConnect: () -> Unit,
     onSyncNow: () -> Unit,
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val hasError = error != null
     val okColor = if (isSystemInDarkTheme()) Color(0xFF5CC984) else Color(0xFF1F7A43)
     val statusColor = when {
         hasError -> MaterialTheme.colorScheme.error
@@ -532,6 +630,16 @@ private fun DriveDialog(
         connected -> okColor
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val statusLabel = when {
+        hasError -> "Sync error"
+        syncing -> "Syncing…"
+        connected && lastSync > 0 -> "Synced"
+        connected -> "Connected"
+        else -> "Not connected"
+    }
+    val detailLabel = if (connected) "Last sync" else "Storage"
+    val detailValue = if (connected) formatSyncTime(lastSync) else "This device only"
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Google Drive sync") },
@@ -547,19 +655,47 @@ private fun DriveDialog(
                     color = MaterialTheme.colorScheme.background,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(8.dp).background(statusColor, CircleShape))
-                        Text(
-                            message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = statusColor,
-                        )
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Status", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(8.dp).background(statusColor, CircleShape))
+                                Text(
+                                    statusLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = statusColor,
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(detailLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                detailValue,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (connected && lastSync > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
+                }
+                if (error != null) {
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
         },
@@ -578,6 +714,18 @@ private fun DriveDialog(
             }
         },
     )
+}
+
+private fun formatSyncTime(lastSync: Long): String {
+    if (lastSync <= 0L) return "Not synced yet"
+    val now = System.currentTimeMillis()
+    if (now - lastSync < DateUtils.MINUTE_IN_MILLIS) return "Just now"
+    return DateUtils.getRelativeTimeSpanString(
+        lastSync,
+        now,
+        DateUtils.MINUTE_IN_MILLIS,
+        DateUtils.FORMAT_ABBREV_RELATIVE,
+    ).toString()
 }
 
 @Composable
@@ -690,10 +838,12 @@ private fun EditorScreenPreview() {
     RSSignalTheme {
         EditorScreen(
             config = sample,
+            hasWidget = true,
             driveConnected = true,
             driveSyncing = false,
             driveHasError = false,
             onAdd = {},
+            onAddWidget = {},
             onSelectFeed = {},
             onMoveFeed = { _, _ -> },
             onOpenDrive = {},
