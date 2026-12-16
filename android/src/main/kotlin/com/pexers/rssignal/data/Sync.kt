@@ -31,10 +31,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Decides when [Sync] should talk to Google Drive. */
 enum class DrivePolicy {
-    /** Always sync Drive now (first sign-in, manual Sync now). */
+    /** Always sync Drive now (app open, pull-to-refresh, first sign-in, manual Sync/Refresh). */
     NOW,
-    /** Sync Drive when local edits are pending or [Sync.OPEN_COOLDOWN] has elapsed (app open). */
-    ON_OPEN,
     /** Sync Drive when local edits are pending or [Sync.BACKGROUND_PULL_INTERVAL] has elapsed (widget background). */
     BACKGROUND,
     /** Sync Drive only when local edits are pending (debounced push / offline retry). */
@@ -66,7 +64,7 @@ class Sync(private val app: App) {
 
     fun launch(
         force: Boolean = false,
-        drive: DrivePolicy = DrivePolicy.ON_OPEN,
+        drive: DrivePolicy = DrivePolicy.NOW,
         initialToken: String? = null,
     ): Job = app.scope.launch { run(force, drive, initialToken) }
 
@@ -95,6 +93,13 @@ class Sync(private val app: App) {
             pushJob?.cancel()
             pushJob = null
         }
+    }
+
+    /** Immediately pushes any debounced local edits when leaving the app so other devices see them right away. */
+    fun flushPending() {
+        if (!store.driveConnected || !store.driveDirty) return
+        cancelPendingPush()
+        app.scope.launch { pushPending() }
     }
 
     /** Pushes unsynced local edits to Drive; only refreshes headlines/widgets if Drive returned newer remote changes. */
@@ -241,7 +246,6 @@ class Sync(private val app: App) {
     companion object {
         const val STALE = 10 * 60 * 1000L
         const val EDIT_DEBOUNCE = 5 * 1000L
-        const val OPEN_COOLDOWN = 30 * 60 * 1000L
         const val BACKGROUND_PULL_INTERVAL = 24 * 60 * 60 * 1000L
         /** Matches the 800ms loop duration in res/drawable/refresh_spin.xml and web/app.js. */
         private const val SPIN_MS = 800L
@@ -259,7 +263,6 @@ class Sync(private val app: App) {
             return when (policy) {
                 DrivePolicy.NOW -> true
                 DrivePolicy.IF_DIRTY -> dirty
-                DrivePolicy.ON_OPEN -> dirty || now - lastSync >= OPEN_COOLDOWN
                 DrivePolicy.BACKGROUND -> dirty || now - lastSync >= BACKGROUND_PULL_INTERVAL
                 DrivePolicy.NEVER -> false
             }

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -60,6 +61,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -128,10 +132,12 @@ import sh.calvin.reorderable.ReorderableColumn
 
 class MainActivity : ComponentActivity() {
     private var shared by mutableStateOf<String?>(null)
+    private var restored = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        restored = savedInstanceState != null
         if (savedInstanceState == null) shared = sharedLink(intent)
         setContent {
             RSSignalTheme {
@@ -145,18 +151,20 @@ class MainActivity : ComponentActivity() {
         shared = sharedLink(intent)
     }
 
-    /** Picks up changes made on other devices after the cooldown, or flushes pending edits. */
+    /** Picks up changes made on other devices whenever the app is opened, skipping configuration changes. */
     override fun onStart() {
         super.onStart()
-        app.sync.launch(drive = DrivePolicy.ON_OPEN)
+        if (restored) {
+            restored = false
+            return
+        }
+        app.sync.launch(drive = DrivePolicy.NOW)
     }
 
-    /** Ensures edits made right before closing the app still upload if the process dies during debounce. */
+    /** Flushes pending debounced edits right away when leaving the app (offline failures retry via WorkManager). */
     override fun onStop() {
         super.onStop()
-        if (app.store.driveConnected && app.store.driveDirty) {
-            RefreshWorker.pushPending(app, Sync.EDIT_DEBOUNCE)
-        }
+        app.sync.flushPending()
     }
 
     private fun sharedLink(intent: Intent): String? =
@@ -196,6 +204,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showWidgetHelp by rememberSaveable { mutableStateOf(false) }
     var driveError by rememberSaveable { mutableStateOf<String?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
 
     val widgetManager = remember(context) { AppWidgetManager.getInstance(context) }
     val widgetProvider = remember(context) { ComponentName(context, FeedWidgetReceiver::class.java) }
@@ -265,9 +274,23 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
     EditorScreen(
         config = config,
         hasWidget = hasWidget,
+        refreshing = refreshing,
         driveConnected = store.driveConnected,
-        driveSyncing = store.driveConnected && driveSyncing,
+        driveSyncing = store.driveConnected && (driveSyncing || refreshing),
         driveHasError = hasDriveError,
+        onRefresh = {
+            if (!refreshing) {
+                refreshing = true
+                driveError = null
+                scope.launch {
+                    try {
+                        app.sync.run(force = true, drive = DrivePolicy.NOW)
+                    } finally {
+                        refreshing = false
+                    }
+                }
+            }
+        },
         onAdd = { adding = "" },
         onAddWidget = ::addWidget,
         onSelectFeed = { editing = it.id },
@@ -391,9 +414,11 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
 private fun EditorScreen(
     config: Config,
     hasWidget: Boolean,
+    refreshing: Boolean,
     driveConnected: Boolean,
     driveSyncing: Boolean,
     driveHasError: Boolean,
+    onRefresh: () -> Unit,
     onAdd: () -> Unit,
     onAddWidget: () -> Unit,
     onSelectFeed: (Feed) -> Unit,
@@ -403,6 +428,7 @@ private fun EditorScreen(
     onOpenSettings: () -> Unit,
 ) {
     var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val pullState = rememberPullToRefreshState()
 
     Scaffold(
         topBar = {
@@ -503,29 +529,48 @@ private fun EditorScreen(
             )
         },
     ) { padding ->
-        LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 16.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = onRefresh,
+            state = pullState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = padding.calculateTopPadding()),
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            },
         ) {
-            if (!hasWidget) {
-                item {
-                    WidgetPromptCard(onAddWidget)
-                    if (config.feeds.isNotEmpty()) Spacer(Modifier.height(8.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!hasWidget) {
+                    item {
+                        WidgetPromptCard(onAddWidget)
+                        if (config.feeds.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                    }
                 }
-            }
-            if (config.feeds.isEmpty()) {
-                item { Hint("Add a topic to follow the latest news, or paste a news feed link.") }
-            } else {
-                item {
-                    Text(
-                        "FEEDS",
-                        Modifier.padding(start = 4.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        letterSpacing = 0.8.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (config.feeds.isEmpty()) {
+                    item { Hint("Add a topic to follow the latest news, or paste a news feed link.") }
+                } else {
+                    item {
+                        Text(
+                            "FEEDS",
+                            Modifier.padding(start = 4.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            letterSpacing = 0.8.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    item { FeedsList(config.feeds, onSelectFeed, onMoveFeed) }
                 }
-                item { FeedsList(config.feeds, onSelectFeed, onMoveFeed) }
             }
         }
     }
@@ -993,9 +1038,11 @@ private fun EditorScreenPreview() {
         EditorScreen(
             config = sample,
             hasWidget = true,
+            refreshing = false,
             driveConnected = true,
             driveSyncing = false,
             driveHasError = false,
+            onRefresh = {},
             onAdd = {},
             onAddWidget = {},
             onSelectFeed = {},

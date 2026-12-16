@@ -27,7 +27,8 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             return Result.success()
         }
         try {
-            applicationContext.app.sync.run(force = inputData.getBoolean(FORCE, false), drive = DrivePolicy.BACKGROUND)
+            val force = inputData.getBoolean(FORCE, false)
+            applicationContext.app.sync.run(force = force, drive = if (force) DrivePolicy.NOW else DrivePolicy.BACKGROUND)
         } finally {
             if (!isStopped && inputData.getBoolean(CHAIN, false) && hasWidgets(applicationContext)) {
                 val minutes = applicationContext.app.store.config.value.settings.refreshMinutes.toLong()

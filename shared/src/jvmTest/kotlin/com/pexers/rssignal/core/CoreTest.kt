@@ -85,8 +85,14 @@ class CoreTest {
         assertEquals(Merge(base, false), merge(Config(), base, true))
 
         val sameFeed = Link("mine", "HN", "https://hnrss.org/frontpage")
-        val local = Config(feeds = listOf(sameFeed), hidden = listOf(Hidden("nytimes.com", "mine"), Hidden("reuters"))).touched()
-        assertEquals(base.hidden + Hidden("nytimes.com", "hackern3ws"), merge(local, base, true).config.hidden)
+        val sameTopicDifferentCase = Topic("mine2", "Climate Change", "  CLIMATE   Change ", "en-US", SORT_DATE)
+        val local = Config(
+            feeds = listOf(sameFeed, sameTopicDifferentCase),
+            hidden = listOf(Hidden("nytimes.com", "mine"), Hidden("reuters"), Hidden("bbc.co.uk", "mine2")),
+        ).touched()
+        val deduped = merge(local, base, true)
+        assertEquals(base.feeds.map { it.id }, deduped.config.feeds.map { it.id })
+        assertEquals(base.hidden + Hidden("nytimes.com", "hackern3ws") + Hidden("bbc.co.uk", "c1im4te"), deduped.config.hidden)
     }
 
     @Test

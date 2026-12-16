@@ -41,6 +41,10 @@ android {
             applicationIdSuffix = '.debug'
         }
     }
+    androidResources {
+        // The app is English-only; strip ~80 unused locales bundled by AndroidX and Play Services.
+        localeFilters += ['en']
+    }
     buildFeatures {
         compose = true
     }
@@ -49,6 +53,14 @@ android {
             // Compose's transitive androidx.graphics:graphics-path ships pre-stripped (no .symtab/.debug_*);
             // skip NDK stripping so release builds don't require the NDK or warn.
             keepDebugSymbols += '**/libandroidx.graphics.path.so'
+        }
+        resources {
+            excludes += [
+                '/META-INF/{AL2.0,LGPL2.1}',
+                '/META-INF/androidx/**',
+                '/DebugProbesKt.bin',
+                '/kotlin/**',
+            ]
         }
     }
     compileOptions {

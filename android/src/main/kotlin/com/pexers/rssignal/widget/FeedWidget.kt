@@ -1,8 +1,11 @@
 package com.pexers.rssignal.widget
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
+import android.os.Bundle
 import android.text.format.DateUtils
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
@@ -35,6 +38,7 @@ import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
+import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
 import androidx.glance.appwidget.lazy.items
@@ -76,6 +80,7 @@ import com.pexers.rssignal.ui.ReadActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 private val MENU_FEED = ActionParameters.Key<String>(HeadlineMenuActivity.EXTRA_FEED)
 private val MENU_SOURCE = ActionParameters.Key<String>(HeadlineMenuActivity.EXTRA_SOURCE)
@@ -85,34 +90,35 @@ private val COLORS = ColorProviders(light = LightColors, dark = DarkColors)
 
 /** One feed's headlines. Each widget remembers its own feed. */
 class FeedWidget : GlanceAppWidget() {
-    // Selection lives in Store (in-memory StateFlow + async SharedPreferences) to avoid DataStore disk I/O on every tap.
+    // Selection lives in Store (in-memory map + async SharedPreferences) to avoid DataStore disk I/O on every tap.
     override val stateDefinition: GlanceStateDefinition<*>? = null
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val store = context.app.store
         val sync = context.app.sync
         val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
-        withContext(Dispatchers.IO) {
-            val selected = store.selectedFeed(widgetId)
-            val feeds = store.config.value.feeds
-            val current = feeds.firstOrNull { it.id == selected } ?: feeds.firstOrNull()
-            if (current != null) store.headlines(current.id)
+        val selected = store.selectedFeed(widgetId)
+        val feeds = store.config.value.feeds
+        val current = feeds.firstOrNull { it.id == selected } ?: feeds.firstOrNull()
+        if (current != null && !store.isHeadlinesCached(current.id)) {
+            withContext(Dispatchers.IO) { store.headlines(current.id) }
         }
-        context.app.scope.launch(Dispatchers.IO) { store.preloadHeadlines() }
+        if (!store.allHeadlinesCached()) {
+            context.app.scope.launch(Dispatchers.IO) { store.preloadHeadlines() }
+        }
         provideContent {
             val config by store.config.collectAsState()
             val version by store.version.collectAsState()
             val pending by sync.pending.collectAsState()
             val read by store.read.collectAsState()
-            val selectedFeeds by store.selectedFeeds.collectAsState()
             val widgetAccent by store.widgetAccent.collectAsState()
             val refreshing = pending > 0
             // Freeze displayed data during a refresh so mid-sync updates don't re-inflate and reset the spinner.
             var snapshot by remember { mutableStateOf(Triple(config, version, read)) }
             if (!refreshing) snapshot = Triple(config, version, read)
             val (shownConfig, shownVersion, shownRead) = snapshot
-            val selected = selectedFeeds[widgetId]
-            val index = shownConfig.feeds.indexOfFirst { it.id == selected }.coerceAtLeast(0)
+            val activeId = store.selectedFeed(widgetId)
+            val index = shownConfig.feeds.indexOfFirst { it.id == activeId }.coerceAtLeast(0)
             val feed = shownConfig.feeds.getOrNull(index)
             val headlines = remember(feed?.id, shownVersion) { feed?.let { store.headlines(it.id) } }
             val readSet = remember(shownRead) { shownRead.toSet() }
@@ -125,6 +131,77 @@ class FeedWidget : GlanceAppWidget() {
     /** What the widget picker shows on Android 15+. Older versions show @drawable/widget_preview, a render of [Sample]. */
     override suspend fun providePreview(context: Context, widgetCategory: Int) {
         provideContent { Sample() }
+    }
+}
+
+/**
+ * Short-lived RemoteViews cache per widget for instant feed switching on Android 12L+ (API > 31).
+ * On API > 31, Glance embeds LazyColumn items directly inside RemoteViews rather than GlanceRemoteViewsService's
+ * shared per-widget InMemoryStore, making composed RemoteViews self-contained and safe to push again directly.
+ */
+internal object WidgetRenderCache {
+    internal const val TTL_MS = 60_000L
+
+    data class Snapshot(
+        val config: Config,
+        val version: Int,
+        val read: List<String>,
+        val accent: WidgetAccent,
+        val nightMode: Int,
+        val minW: Int,
+        val minH: Int,
+        val maxW: Int,
+        val maxH: Int,
+    )
+
+    private data class WidgetBucket(
+        val snapshot: Snapshot,
+        val views: ConcurrentHashMap<String, Entry>,
+    )
+
+    private data class Entry(val views: RemoteViews, val createdAt: Long)
+
+    private val buckets = ConcurrentHashMap<Int, WidgetBucket>()
+
+    fun snapshot(context: Context, options: Bundle): Snapshot {
+        val store = context.app.store
+        return Snapshot(
+            config = store.config.value,
+            version = store.version.value,
+            read = store.read.value,
+            accent = store.widgetAccent.value,
+            nightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK,
+            minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
+            minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
+            maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
+            maxH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
+        )
+    }
+
+    fun get(widgetId: Int, feedId: String, snapshot: Snapshot, now: Long = System.currentTimeMillis()): RemoteViews? {
+        val bucket = buckets[widgetId] ?: return null
+        if (bucket.snapshot != snapshot) {
+            buckets.remove(widgetId, bucket)
+            return null
+        }
+        val entry = bucket.views[feedId] ?: return null
+        if (now - entry.createdAt >= TTL_MS) {
+            bucket.views.remove(feedId, entry)
+            return null
+        }
+        return entry.views
+    }
+
+    fun put(widgetId: Int, feedId: String, snapshot: Snapshot, views: RemoteViews, now: Long = System.currentTimeMillis()) {
+        val bucket = buckets.compute(widgetId) { _, existing ->
+            if (existing != null && existing.snapshot == snapshot) existing
+            else WidgetBucket(snapshot, ConcurrentHashMap())
+        }!!
+        bucket.views[feedId] = Entry(views, now)
+    }
+
+    fun clear(widgetId: Int) {
+        buckets.remove(widgetId)
     }
 }
 
@@ -154,7 +231,10 @@ class FeedWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         super.onDeleted(context, appWidgetIds)
         val store = context.app.store
-        appWidgetIds.forEach(store::removeWidgetSelection)
+        for (id in appWidgetIds) {
+            store.removeWidgetSelection(id)
+            WidgetRenderCache.clear(id)
+        }
     }
 }
 
@@ -170,9 +250,34 @@ class NextFeedAction : ActionCallback {
 
 private suspend fun stepFeed(context: Context, glanceId: GlanceId, delta: Int) {
     val widgetId = GlanceAppWidgetManager(context).getAppWidgetId(glanceId)
-    if (!context.app.store.stepSelectedFeed(widgetId, delta)) return
-    // With stateDefinition = null, update() skips DataStore, keeps active sessions warm, and wakes cold widgets.
-    FeedWidget().update(context, glanceId)
+    val store = context.app.store
+    if (!store.stepSelectedFeed(widgetId, delta)) return
+    val targetFeedId = store.selectedFeed(widgetId) ?: return
+    val manager = AppWidgetManager.getInstance(context)
+    val options = manager.getAppWidgetOptions(widgetId)
+    val canCache = Build.VERSION.SDK_INT > Build.VERSION_CODES.S && context.app.sync.pending.value == 0
+    val snapshot = if (canCache) WidgetRenderCache.snapshot(context, options) else null
+
+    if (snapshot != null) {
+        WidgetRenderCache.get(widgetId, targetFeedId, snapshot)?.let { cached ->
+            manager.updateAppWidget(widgetId, cached)
+            return
+        }
+    }
+
+    // Compose directly in-process to skip WorkManager SessionWorker cold-start latency and warm double-recomposition.
+    val views = runCatching { FeedWidget().compose(context, glanceId, options = options) }.getOrNull()
+    if (views != null) {
+        if (snapshot != null && context.app.sync.pending.value == 0 && WidgetRenderCache.snapshot(context, options) == snapshot) {
+            WidgetRenderCache.put(widgetId, targetFeedId, snapshot, views)
+        }
+        // Drop stale frames if the user tapped again while compose() was running.
+        if (store.selectedFeed(widgetId) == targetFeedId) {
+            manager.updateAppWidget(widgetId, views)
+        }
+    } else {
+        FeedWidget().update(context, glanceId)
+    }
 }
 
 class RefreshAction : ActionCallback {

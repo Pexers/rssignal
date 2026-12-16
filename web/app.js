@@ -9,7 +9,6 @@ import { fetchFeeds, callProxy, PROXY_VERSION, PROXY_BAD_KEY } from './lib/fetch
 
 const STALE = 10 * 60 * 1000;
 const EDIT_DEBOUNCE = 5 * 1000;
-const OPEN_COOLDOWN = 30 * 60 * 1000;
 const LIVE_TICK = 60 * 1000;
 const LANGUAGES = languages();
 const SORTS = sorts();
@@ -45,7 +44,7 @@ let topicLang = DEVICE_LANG;
 let topicSort = 'date';
 let itemMenu = null;
 // Created once and moved into each feed header, so a render mid-refresh doesn't cut the spin animation.
-const refreshButton = el('button', { type: 'button', id: 'refresh', className: 'pill-btn', title: 'Refresh', ariaLabel: 'Refresh', onclick: () => refresh(true) }, icon('refresh'));
+const refreshButton = el('button', { type: 'button', id: 'refresh', className: 'pill-btn', title: 'Refresh', ariaLabel: 'Refresh', onclick: async () => { if (canAutoSync()) await sync(); refresh(true); } }, icon('refresh'));
 
 // ---------- Rendering ----------
 
@@ -614,10 +613,9 @@ const hasDriveToken = () => {
   try { const t = JSON.parse(localStorage.getItem('rssignal:drive-token')); return !!t && t.expires > Date.now() + 60000; } catch { return false; }
 };
 
-function shouldAutoSync() {
+function canAutoSync() {
   const m = meta();
-  if (!GOOGLE_CLIENT_ID || !m.driveConnected || !hasDriveToken()) return false;
-  return !!m.driveDirty || !m.lastSync || Date.now() - m.lastSync >= OPEN_COOLDOWN;
+  return !!(GOOGLE_CLIENT_ID && m.driveConnected && hasDriveToken());
 }
 
 async function sync(interactive = false) {
@@ -964,7 +962,7 @@ function init() {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (shouldAutoSync()) sync();
+    if (!syncing && canAutoSync()) sync();
     refresh();
   });
   addEventListener('online', () => {
@@ -992,7 +990,7 @@ function init() {
 
   render();
   refresh();
-  if (shouldAutoSync()) sync();
+  if (canAutoSync()) sync();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
 }
 

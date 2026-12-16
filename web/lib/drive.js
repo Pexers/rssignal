@@ -70,7 +70,7 @@ async function api(url, options = {}) {
   if (!token) throw Object.assign(new Error('Sign in to Google Drive again.'), { auth: true });
   let res;
   try {
-    res = await fetch(url, { ...options, headers: { Authorization: `Bearer ${token}`, ...options.headers } });
+    res = await fetch(url, { cache: 'no-store', ...options, headers: { Authorization: `Bearer ${token}`, ...options.headers } });
   } catch {
     throw new Error('Couldn’t reach Google Drive.');
   }

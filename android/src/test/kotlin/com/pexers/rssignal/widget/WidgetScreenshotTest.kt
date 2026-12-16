@@ -25,7 +25,7 @@ import java.io.File
 
 /**
  * Renders the sample widget into build/screenshots/:
- * widget-preview-{light,dark}.png is the picker preview before Android 15 (res/drawable-nodpi),
+ * widget-preview-{light,dark}.webp is the picker preview before Android 15 (res/drawable-nodpi),
  * widget-{light,dark}.png puts it on a wallpaper for the README and store listing.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -74,7 +74,7 @@ class WidgetScreenshotTest {
         val context: Context = RuntimeEnvironment.getApplication()
         val density = context.resources.displayMetrics.density
         val widget = renderWidget(WidgetAccent.ORANGE)
-        save(widget, "widget-preview-$name")
+        saveWebp(widget, "widget-preview-$name")
 
         val margin = (28 * density).toInt()
         val shot = Bitmap.createBitmap(widget.width + 2 * margin, widget.height + 2 * margin, Bitmap.Config.ARGB_8888)
@@ -99,5 +99,19 @@ class WidgetScreenshotTest {
     private fun save(bitmap: Bitmap, name: String) {
         val out = File("build/screenshots/$name.png").apply { parentFile!!.mkdirs() }
         out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun saveWebp(bitmap: Bitmap, name: String) {
+        val out = File("build/screenshots/$name.webp").apply { parentFile!!.mkdirs() }
+        // Picker thumbnails render at ~180dp (Android <= 14 only); 540x840 stays crisp at a fraction of the APK size.
+        val scaled = Bitmap.createScaledBitmap(bitmap, bitmap.width / 2, bitmap.height / 2, true)
+        val format = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            Bitmap.CompressFormat.WEBP_LOSSY
+        } else {
+            Bitmap.CompressFormat.WEBP
+        }
+        out.outputStream().use { scaled.compress(format, 85, it) }
+        scaled.recycle()
     }
 }

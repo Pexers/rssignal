@@ -6,6 +6,8 @@ import com.google.android.gms.common.api.Status
 import com.pexers.rssignal.core.Config
 import com.pexers.rssignal.core.Topic
 import com.pexers.rssignal.widget.WidgetAccent
+import com.pexers.rssignal.widget.WidgetRenderCache
+import android.widget.RemoteViews
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -179,19 +181,14 @@ class DriveTest {
     }
 
     @Test
-    fun drivePolicyRespectsCooldownBackgroundIntervalAndDirtyState() {
+    fun drivePolicyRespectsBackgroundIntervalAndDirtyState() {
         val t0 = 1_000_000_000L
         // Disconnected or NEVER never syncs Drive.
         assertFalse(Sync.shouldSyncDrive(connected = false, synced = true, dirty = true, lastSync = 0L, now = t0, policy = DrivePolicy.NOW))
         assertFalse(Sync.shouldSyncDrive(connected = true, synced = false, dirty = true, lastSync = 0L, now = t0, policy = DrivePolicy.NEVER))
 
-        // First sync on a connected device always runs regardless of cooldown.
+        // First sync on a connected device always runs regardless of background interval.
         assertTrue(Sync.shouldSyncDrive(connected = true, synced = false, dirty = false, lastSync = t0, now = t0, policy = DrivePolicy.BACKGROUND))
-
-        // ON_OPEN skips within 30 min unless dirty, and runs once 30 min elapsed.
-        assertFalse(Sync.shouldSyncDrive(connected = true, synced = true, dirty = false, lastSync = t0, now = t0 + Sync.OPEN_COOLDOWN - 1, policy = DrivePolicy.ON_OPEN))
-        assertTrue(Sync.shouldSyncDrive(connected = true, synced = true, dirty = true, lastSync = t0, now = t0 + 1_000L, policy = DrivePolicy.ON_OPEN))
-        assertTrue(Sync.shouldSyncDrive(connected = true, synced = true, dirty = false, lastSync = t0, now = t0 + Sync.OPEN_COOLDOWN, policy = DrivePolicy.ON_OPEN))
 
         // BACKGROUND skips within 24 h unless dirty, and runs once 24 h elapsed.
         assertFalse(Sync.shouldSyncDrive(connected = true, synced = true, dirty = false, lastSync = t0, now = t0 + Sync.BACKGROUND_PULL_INTERVAL - 1, policy = DrivePolicy.BACKGROUND))
@@ -226,5 +223,45 @@ class DriveTest {
         assertEquals(WidgetAccent.ORANGE, WidgetAccent.fromId(null))
         assertEquals(WidgetAccent.ORANGE, WidgetAccent.fromId("unknown-color"))
         assertEquals(WidgetAccent.PURPLE, WidgetAccent.fromId("purple"))
+    }
+
+    @Test
+    fun widgetRenderCacheExpiresAndInvalidatesOnSnapshotChange() {
+        val pkg = RuntimeEnvironment.getApplication().packageName
+        val rv1 = RemoteViews(pkg, 0)
+        val rv2 = RemoteViews(pkg, 0)
+        val snap = WidgetRenderCache.Snapshot(
+            config = Config(),
+            version = 1,
+            read = emptyList(),
+            accent = WidgetAccent.ORANGE,
+            nightMode = 0,
+            minW = 180,
+            minH = 110,
+            maxW = 360,
+            maxH = 440,
+        )
+        val t0 = 10_000L
+
+        WidgetRenderCache.clear(10)
+        WidgetRenderCache.clear(20)
+        WidgetRenderCache.put(10, "f1", snap, rv1, now = t0)
+        WidgetRenderCache.put(20, "f1", snap, rv2, now = t0)
+
+        // Hit within TTL, miss at/after TTL.
+        assertEquals(rv1, WidgetRenderCache.get(10, "f1", snap, now = t0 + WidgetRenderCache.TTL_MS - 1))
+        assertNull(WidgetRenderCache.get(10, "f1", snap, now = t0 + WidgetRenderCache.TTL_MS))
+
+        // Snapshot change (version, read, accent, size, night mode) invalidates immediately.
+        WidgetRenderCache.put(10, "f1", snap, rv1, now = t0)
+        assertNull(WidgetRenderCache.get(10, "f1", snap.copy(version = 2), now = t0))
+        WidgetRenderCache.put(10, "f1", snap, rv1, now = t0)
+        assertNull(WidgetRenderCache.get(10, "f1", snap.copy(accent = WidgetAccent.BLUE), now = t0))
+
+        // Clearing one widget leaves other widgets untouched.
+        WidgetRenderCache.clear(10)
+        assertNull(WidgetRenderCache.get(10, "f1", snap, now = t0))
+        assertEquals(rv2, WidgetRenderCache.get(20, "f1", snap, now = t0))
+        WidgetRenderCache.clear(20)
     }
 }

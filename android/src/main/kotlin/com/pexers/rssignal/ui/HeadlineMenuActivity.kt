@@ -83,12 +83,9 @@ class HeadlineMenuActivity : ComponentActivity() {
 
         fun hide(everywhere: Boolean) {
             app.store.edit { it.hide(source, if (everywhere) null else feed.id) }
-            // Redraw right away so the headline disappears, then debounce the Drive push.
+            // Redraw right away so the headline disappears, then upload immediately (dialog is closing).
             app.scope.launch { FeedWidget().updateAll(app) }
-            if (app.store.driveConnected) {
-                app.sync.schedulePush()
-                RefreshWorker.pushPending(app, Sync.EDIT_DEBOUNCE)
-            }
+            app.sync.flushPending()
             finish()
         }
 

@@ -39,6 +39,7 @@ val MAX_ITEMS = listOf(10, 20, 30, 50)
 val REFRESH_MINUTES = listOf(10, 30, 60, 180)
 
 private val ID = Regex("^[a-z0-9]{1,16}$")
+private val MULTI_SPACE = Regex("""\s+""")
 private val PROXY_URL = Regex("""^https://script\.google\.com/(?:a/macros/[^/]+|macros)/s/[\w-]+/exec$""")
 private val PROXY_KEY = Regex("^[A-Za-z0-9]{24,64}$")
 private const val NOT_A_CONFIG = "Not an RSSignal config."
@@ -95,6 +96,12 @@ fun Feed.toMap(): Map<String, Any?> = when (this) {
     is Link -> mapOf("id" to id, "name" to name, "type" to "url", "url" to url)
 }
 
+/** Canonical identity used on first sync so topics differing only by casing or spacing don't duplicate. */
+private fun Feed.syncKey(): String = when (this) {
+    is Topic -> "topic:${query.trim().replace(MULTI_SPACE, " ").lowercase()}:${language(lang).id}"
+    is Link -> source
+}
+
 /**
  * Decides what to keep when syncing with Drive.
  * - No file in Drive yet: upload the local config.
@@ -105,10 +112,10 @@ fun Feed.toMap(): Map<String, Any?> = when (this) {
 fun merge(local: Config, remote: Config?, firstSync: Boolean, now: Long = nowMillis()): Merge {
     if (remote == null) return Merge(local, push = true)
     if (firstSync) {
-        val have = remote.feeds.associateBy { it.source }
-        val extra = local.feeds.filter { it.source !in have }
+        val have = remote.feeds.associateBy { it.syncKey() }
+        val extra = local.feeds.filter { it.syncKey() !in have }
         val feeds = (remote.feeds + extra).take(MAX_FEEDS)
-        val sameFeed = local.feeds.associate { it.id to (have[it.source]?.id ?: it.id) }
+        val sameFeed = local.feeds.associate { it.id to (have[it.syncKey()]?.id ?: it.id) }
         val hidden = cleanHidden(remote.hidden + local.hidden.map { h -> h.copy(feed = h.feed?.let { sameFeed[it] ?: it }) }, feeds)
         val proxy = remote.proxy ?: local.proxy
         val push = extra.isNotEmpty() || proxy != remote.proxy || hidden != remote.hidden

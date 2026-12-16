@@ -45,8 +45,7 @@ class Store(context: Context) {
     val read: StateFlow<List<String>> = _read.asStateFlow()
 
     /** Selected feed id per widget instance. Kept in memory for instant switching and persisted asynchronously. */
-    private val _selectedFeeds = MutableStateFlow(readSelectedFeeds())
-    val selectedFeeds: StateFlow<Map<Int, String>> = _selectedFeeds.asStateFlow()
+    private val selectedFeeds = ConcurrentHashMap(readSelectedFeeds())
 
     private val _widgetAccent = MutableStateFlow(WidgetAccent.fromId(prefs.getString("widgetAccent", null)))
     val widgetAccent: StateFlow<WidgetAccent> = _widgetAccent.asStateFlow()
@@ -56,22 +55,22 @@ class Store(context: Context) {
         _widgetAccent.value = accent
     }
 
-    fun selectedFeed(appWidgetId: Int): String? = _selectedFeeds.value[appWidgetId]
+    fun selectedFeed(appWidgetId: Int): String? = selectedFeeds[appWidgetId]
 
     /** Advances a widget's selected feed by [delta] and returns true when the selection changed. */
     fun stepSelectedFeed(appWidgetId: Int, delta: Int): Boolean = synchronized(this) {
         val feeds = _config.value.feeds
         if (feeds.size < 2) return false
-        val current = _selectedFeeds.value[appWidgetId]
+        val current = selectedFeeds[appWidgetId]
         val index = feeds.indexOfFirst { it.id == current }.coerceAtLeast(0)
         val next = feeds[(index + delta).mod(feeds.size)].id
-        _selectedFeeds.update { it + (appWidgetId to next) }
+        selectedFeeds[appWidgetId] = next
         prefs.edit { putString("$WIDGET_FEED_PREFIX$appWidgetId", next) }
         true
     }
 
     fun removeWidgetSelection(appWidgetId: Int) = synchronized(this) {
-        _selectedFeeds.update { it - appWidgetId }
+        selectedFeeds.remove(appWidgetId)
         prefs.edit { remove("$WIDGET_FEED_PREFIX$appWidgetId") }
     }
 
@@ -137,6 +136,10 @@ class Store(context: Context) {
     }
 
     fun headlines(id: String): Headlines = headlines.getOrPut(id) { readHeadlines(id) }
+
+    fun isHeadlinesCached(id: String): Boolean = headlines.containsKey(id)
+
+    fun allHeadlinesCached(): Boolean = _config.value.feeds.all { headlines.containsKey(it.id) }
 
     /** Warms the in-memory cache for every configured feed off the UI thread so switching feeds never hits disk. */
     fun preloadHeadlines() {
