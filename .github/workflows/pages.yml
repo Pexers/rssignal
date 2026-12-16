@@ -3,7 +3,7 @@ name: Deploy web app
 on:
   push:
     branches: [main]
-    paths: [web/**, shared/**, proxy/**, Dockerfile, gradle/**, '*.gradle', gradle.properties]
+    paths: [web/**, shared/**, proxy/**, .github/workflows/pages.yml, gradle/**, '*.gradle', gradle.properties]
   workflow_dispatch:
 
 permissions:
@@ -24,8 +24,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/configure-pages@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: actions/cache@v6
+        id: esbuild
+        with:
+          path: /tmp/esbuild
+          key: esbuild-0.28.2-${{ runner.os }}-${{ runner.arch }}
+      - if: steps.esbuild.outputs.cache-hit != 'true'
+        name: Install esbuild
+        run: mkdir -p /tmp/esbuild && npm --prefix /tmp/esbuild install --no-save --no-audit --no-fund esbuild@0.28.2
       - name: Build the site
-        run: docker build --target site -o _site .
+        run: |
+          ./gradlew :shared:jvmTest :shared:compileProductionExecutableKotlinJs
+          mkdir -p _site/core
+          cp -r web/. _site/
+          /tmp/esbuild/node_modules/.bin/esbuild \
+            shared/build/compileSync/js/main/productionExecutable/kotlin/rssignal-shared.mjs \
+            --minify --format=esm --target=es2020 --legal-comments=none \
+            --outfile=_site/core/rssignal.mjs
+          cp proxy/Code.gs _site/proxy.gs
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
