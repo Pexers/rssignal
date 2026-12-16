@@ -679,16 +679,18 @@ function renderDrive() {
   const m = meta();
   const connected = !!m.driveConnected;
   const expired = connected && !hasDriveToken();
-  $('drive-connect').hidden = connected;
-  $('drive-sync').hidden = !connected;
+  const isSynced = connected && !expired && !m.driveError && !syncing && !m.driveDirty && !!m.lastSync;
+  $('drive-close').hidden = expired;
   $('drive-disconnect').hidden = !connected;
-  $('drive-sync').disabled = syncing;
-  $('drive-sync').textContent = syncing ? 'Syncing…' : expired ? 'Sign in' : 'Sync now';
+  $('drive-connect').hidden = connected && !expired;
+  $('drive-connect').disabled = syncing;
+  $('drive-connect').textContent = syncing ? 'Syncing…' : expired ? 'Sign in' : 'Connect';
 
   if (syncing) setStatus('drive-status', 'busy', 'Syncing…');
   else if (m.driveError) setStatus('drive-status', 'error', 'Sync error');
   else if (expired) setStatus('drive-status', '', 'Sign-in needed');
-  else if (connected) setStatus('drive-status', 'ok', m.lastSync ? 'Synced' : 'Connected');
+  else if (isSynced) setStatus('drive-status', 'ok', 'Synced');
+  else if (connected) setStatus('drive-status', '', 'Not synced');
   else setStatus('drive-status', '', 'Not connected');
 
   $('drive-detail-label').textContent = connected ? 'Last sync' : 'Storage';
@@ -934,7 +936,6 @@ function init() {
   });
 
   $('drive-connect').onclick = () => sync(true);
-  $('drive-sync').onclick = () => sync(true);
   $('drive-disconnect').onclick = async () => {
     clearTimeout(syncTimer);
     await (await loadDrive()).disconnect();

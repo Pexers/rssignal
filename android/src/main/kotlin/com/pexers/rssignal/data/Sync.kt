@@ -180,10 +180,12 @@ class Sync(private val app: App) {
                 if (clean) store.driveDirty = false
                 if (config.settings.refreshMinutes != local.settings.refreshMinutes) RefreshWorker.reschedule(app)
                 store.synced = true
+                store.driveNeedsAuth = false
                 store.lastSync = System.currentTimeMillis()
                 RefreshWorker.cancelPendingPush(app)
                 null
             } catch (e: DriveAuthException) {
+                store.driveNeedsAuth = true
                 if (token != null) {
                     try {
                         Identity.getAuthorizationClient(app).clearToken(ClearTokenRequest.builder().setToken(token).build()).await()
@@ -192,10 +194,13 @@ class Sync(private val app: App) {
                 }
                 e.message
             } catch (e: ApiException) {
+                store.driveNeedsAuth = true
                 Drive.authError(e)
             } catch (e: ConfigException) {
+                store.driveNeedsAuth = false
                 e.message
             } catch (_: IOException) {
+                store.driveNeedsAuth = false
                 if (store.driveDirty) RefreshWorker.pushPending(app)
                 "Couldn’t reach Google Drive."
             }

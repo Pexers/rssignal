@@ -197,6 +197,10 @@ class Store(context: Context) {
         get() = prefs.getString("syncError", null)
         set(value) = prefs.edit { putString("syncError", value) }
 
+    var driveNeedsAuth: Boolean
+        get() = prefs.getBoolean("driveNeedsAuth", false)
+        set(value) = prefs.edit { putBoolean("driveNeedsAuth", value) }
+
     var driveFileId: String?
         get() = prefs.getString("driveFileId", null)
         set(value) = prefs.edit { putString("driveFileId", value) }

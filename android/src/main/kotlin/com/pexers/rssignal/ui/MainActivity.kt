@@ -244,6 +244,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
             if (token != null) {
                 driveError = null
                 store.driveConnected = true
+                store.driveNeedsAuth = false
                 store.syncError = null
                 store.changed()
                 app.sync.launch(force = true, drive = DrivePolicy.NOW, initialToken = token)
@@ -304,6 +305,8 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
         DriveDialog(
             connected = store.driveConnected,
             syncing = store.driveConnected && driveSyncing,
+            dirty = store.driveDirty,
+            needsAuth = store.driveConnected && store.driveNeedsAuth,
             error = driveDialogError,
             lastSync = store.lastSync,
             onConnect = {
@@ -318,10 +321,6 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
                         .onFailure { driveError = Drive.authError(it) }
                 }
             },
-            onSyncNow = {
-                driveError = null
-                app.sync.launch(force = true, drive = DrivePolicy.NOW)
-            },
             onDisconnect = {
                 driveError = null
                 app.sync.cancelPendingPush()
@@ -329,6 +328,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
                 store.driveConnected = false
                 store.driveAccount = null
                 store.driveDirty = false
+                store.driveNeedsAuth = false
                 store.synced = false
                 store.driveFileId = null
                 store.syncError = null
@@ -694,26 +694,28 @@ private fun FeedsList(feeds: List<Feed>, onSelect: (Feed) -> Unit, onMove: (Int,
 private fun DriveDialog(
     connected: Boolean,
     syncing: Boolean,
+    dirty: Boolean,
+    needsAuth: Boolean,
     error: String?,
     lastSync: Long,
     onConnect: () -> Unit,
-    onSyncNow: () -> Unit,
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val hasError = error != null
+    val isSynced = connected && !hasError && !syncing && !dirty && lastSync > 0L
     val okColor = colorResource(R.color.read)
     val statusColor = when {
         hasError -> MaterialTheme.colorScheme.error
         syncing -> MaterialTheme.colorScheme.primary
-        connected -> okColor
+        isSynced -> okColor
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val statusLabel = when {
         hasError -> "Sync error"
         syncing -> "Syncing…"
-        connected && lastSync > 0 -> "Synced"
-        connected -> "Connected"
+        isSynced -> "Synced"
+        connected -> "Not synced"
         else -> "Not connected"
     }
     val detailLabel = if (connected) "Last sync" else "Storage"
@@ -779,17 +781,17 @@ private fun DriveDialog(
             }
         },
         dismissButton = {
-            if (connected) {
+            if (connected && needsAuth) {
                 TextButton(onClick = onDisconnect) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
             } else {
                 TextButton(onClick = onDismiss) { Text("Close") }
             }
         },
         confirmButton = {
-            if (!connected || hasError) {
-                TextButton(onClick = onConnect) { Text(if (connected) "Sign in again" else "Connect") }
-            } else {
-                TextButton(onClick = onSyncNow, enabled = !syncing) { Text(if (syncing) "Syncing…" else "Sync now") }
+            when {
+                !connected -> TextButton(onClick = onConnect) { Text("Connect") }
+                needsAuth -> TextButton(onClick = onConnect) { Text("Sign in") }
+                else -> TextButton(onClick = onDisconnect) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
             }
         },
     )
