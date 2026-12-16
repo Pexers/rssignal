@@ -5,4 +5,21 @@
     <color name="signal">#E04810</color>
     <color name="widget_icon">#14161C</color>
     <color name="read">#1F7A43</color>
+
+    <color name="widget_accent_orange">#E04810</color>
+    <color name="widget_accent_orange_text">#D9480F</color>
+    <color name="widget_accent_rose">#F43F5E</color>
+    <color name="widget_accent_rose_text">#D91B42</color>
+    <color name="widget_accent_purple">#7C5CFF</color>
+    <color name="widget_accent_purple_text">#6344E8</color>
+    <color name="widget_accent_blue">#1D74F5</color>
+    <color name="widget_accent_blue_text">#1560D4</color>
+    <color name="widget_accent_teal">#06A7BE</color>
+    <color name="widget_accent_teal_text">#0B7C91</color>
+    <color name="widget_accent_green">#16B868</color>
+    <color name="widget_accent_green_text">#0E844A</color>
+    <color name="widget_accent_amber">#F59E0B</color>
+    <color name="widget_accent_amber_text">#B46900</color>
+    <color name="widget_accent_mono">#373B44</color>
+    <color name="widget_accent_mono_text">#2B2E36</color>
 </resources>

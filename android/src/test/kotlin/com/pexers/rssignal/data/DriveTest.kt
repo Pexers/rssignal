@@ -5,6 +5,7 @@ import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Status
 import com.pexers.rssignal.core.Config
 import com.pexers.rssignal.core.Topic
+import com.pexers.rssignal.widget.WidgetAccent
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -210,5 +211,20 @@ class DriveTest {
         store.driveConnected = true
         store.edit { it.copy(feeds = listOf(Topic("f1", "Climate", "climate"), Topic("f2", "Energy", "energy"))) }
         assertTrue(Store(context).driveDirty)
+    }
+
+    @Test
+    fun widgetAccentPersistsPerDeviceAndFallsBackToOrange() {
+        val context = RuntimeEnvironment.getApplication()
+        val store = Store(context)
+        assertEquals(WidgetAccent.ORANGE, store.widgetAccent.value)
+
+        store.setWidgetAccent(WidgetAccent.TEAL)
+        assertEquals(WidgetAccent.TEAL, store.widgetAccent.value)
+        assertEquals(WidgetAccent.TEAL, Store(context).widgetAccent.value)
+
+        assertEquals(WidgetAccent.ORANGE, WidgetAccent.fromId(null))
+        assertEquals(WidgetAccent.ORANGE, WidgetAccent.fromId("unknown-color"))
+        assertEquals(WidgetAccent.PURPLE, WidgetAccent.fromId("purple"))
     }
 }

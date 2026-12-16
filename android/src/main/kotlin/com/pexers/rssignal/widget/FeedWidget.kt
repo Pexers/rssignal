@@ -57,6 +57,7 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 import com.pexers.rssignal.R
 import com.pexers.rssignal.app
 import com.pexers.rssignal.core.Config
@@ -104,6 +105,7 @@ class FeedWidget : GlanceAppWidget() {
             val pending by sync.pending.collectAsState()
             val read by store.read.collectAsState()
             val selectedFeeds by store.selectedFeeds.collectAsState()
+            val widgetAccent by store.widgetAccent.collectAsState()
             val refreshing = pending > 0
             // Freeze displayed data during a refresh so mid-sync updates don't re-inflate and reset the spinner.
             var snapshot by remember { mutableStateOf(Triple(config, version, read)) }
@@ -115,7 +117,7 @@ class FeedWidget : GlanceAppWidget() {
             val headlines = remember(feed?.id, shownVersion) { feed?.let { store.headlines(it.id) } }
             val readSet = remember(shownRead) { shownRead.toSet() }
             GlanceTheme(colors = COLORS) {
-                Content(shownConfig, feed, index, headlines, readSet, refreshing)
+                Content(shownConfig, feed, index, headlines, readSet, refreshing, widgetAccent)
             }
         }
     }
@@ -180,7 +182,15 @@ class RefreshAction : ActionCallback {
 }
 
 @Composable
-internal fun Content(config: Config, feed: Feed?, activeIndex: Int, headlines: Headlines?, read: Set<String>, refreshing: Boolean) {
+internal fun Content(
+    config: Config,
+    feed: Feed?,
+    activeIndex: Int,
+    headlines: Headlines?,
+    read: Set<String>,
+    refreshing: Boolean,
+    accent: WidgetAccent = WidgetAccent.ORANGE,
+) {
     val now = System.currentTimeMillis()
     val updated = headlines?.fetched?.takeIf { it > 0 }?.let { relativeTime(it, now) }
     val all = headlines?.items.orEmpty()
@@ -188,6 +198,8 @@ internal fun Content(config: Config, feed: Feed?, activeIndex: Int, headlines: H
         if (feed != null && all.isNotEmpty()) config.visible(feed.id, all, Item::source, Item::link, Item::time) else emptyList()
     }
     val showPager = config.feeds.size > 1
+    val accentTint = ColorFilter.tint(ColorProvider(accent.colorRes))
+    val accentText = ColorProvider(accent.textColorRes)
     Box(
         GlanceModifier.fillMaxSize().appWidgetBackground().cornerRadius(26.dp)
             .background(ImageProvider(R.drawable.widget_glass)),
@@ -205,7 +217,7 @@ internal fun Content(config: Config, feed: Feed?, activeIndex: Int, headlines: H
                 ) {
                     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(GlanceModifier.padding(top = 1.dp), contentAlignment = Alignment.Center) {
-                            LiveDot()
+                            LiveDot(accent)
                         }
                         Spacer(GlanceModifier.width(8.dp))
                         Text(
@@ -250,7 +262,7 @@ internal fun Content(config: Config, feed: Feed?, activeIndex: Int, headlines: H
                     else -> LazyColumn(GlanceModifier.fillMaxSize()) {
                         items(items, itemId = { it.first.link.hashCode().toLong() }) { (item, source) ->
                             Box(GlanceModifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                                Headline(item, source, feed.id, item.link in read, now)
+                                Headline(item, source, feed.id, item.link in read, now, accentTint, accentText)
                             }
                         }
                         item { Spacer(GlanceModifier.height(if (showPager) 80.dp else 12.dp)) }
@@ -259,14 +271,14 @@ internal fun Content(config: Config, feed: Feed?, activeIndex: Int, headlines: H
             }
         }
         if (showPager) {
-            FeedPager(config.feeds.size, activeIndex)
+            FeedPager(config.feeds.size, activeIndex, accentTint, accentText)
         }
     }
 }
 
 /** Centered thumb-friendly feed switcher capsule overlaid in a translucent bottom bar over the feed. */
 @Composable
-private fun FeedPager(feedCount: Int, activeIndex: Int) {
+private fun FeedPager(feedCount: Int, activeIndex: Int, accentTint: ColorFilter, accentText: ColorProvider) {
     Row(
         GlanceModifier.fillMaxWidth()
             .background(ImageProvider(R.drawable.widget_pager_bar))
@@ -279,30 +291,34 @@ private fun FeedPager(feedCount: Int, activeIndex: Int) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(R.drawable.ic_prev, "Previous feed", actionRunCallback<PrevFeedAction>(), width = 62.dp, height = 52.dp, iconSize = 28.dp)
-            PageDots(feedCount, activeIndex)
+            PageDots(feedCount, activeIndex, accentTint, accentText)
             IconButton(R.drawable.ic_next, "Next feed", actionRunCallback<NextFeedAction>(), width = 62.dp, height = 52.dp, iconSize = 28.dp)
         }
     }
 }
 
 @Composable
-private fun PageDots(feedCount: Int, activeIndex: Int) {
+private fun PageDots(feedCount: Int, activeIndex: Int, accentTint: ColorFilter, accentText: ColorProvider) {
     Row(GlanceModifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (feedCount <= 6) {
             for (i in 0 until feedCount) {
                 if (i > 0) Spacer(GlanceModifier.width(5.dp))
+                val active = i == activeIndex
                 Box(
                     GlanceModifier
-                        .width(if (i == activeIndex) 18.dp else 6.dp)
+                        .width(if (active) 18.dp else 6.dp)
                         .height(6.dp)
-                        .background(ImageProvider(if (i == activeIndex) R.drawable.dot_active else R.drawable.dot_inactive)),
+                        .background(
+                            ImageProvider(if (active) R.drawable.dot_active else R.drawable.dot_inactive),
+                            colorFilter = if (active) accentTint else null,
+                        ),
                 ) {}
             }
         } else {
             Text(
                 "${activeIndex + 1}/$feedCount",
                 GlanceModifier.padding(horizontal = 4.dp),
-                style = TextStyle(GlanceTheme.colors.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                style = TextStyle(accentText, fontSize = 13.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
             )
         }
@@ -310,9 +326,9 @@ private fun PageDots(feedCount: Int, activeIndex: Int) {
 }
 
 @Composable
-private fun LiveDot() {
+private fun LiveDot(accent: WidgetAccent) {
     val context = LocalContext.current
-    AndroidRemoteViews(RemoteViews(context.packageName, R.layout.widget_live_dot))
+    AndroidRemoteViews(RemoteViews(context.packageName, accent.liveDotLayout))
 }
 
 @Composable
@@ -356,7 +372,7 @@ private fun Message(text: String, onClick: Action, showPager: Boolean) {
  * Its ⋮ button opens [HeadlineMenuActivity] with share, copy, read-state and hide-source actions.
  */
 @Composable
-private fun Headline(item: Item, source: String, feedId: String, read: Boolean, now: Long) {
+private fun Headline(item: Item, source: String, feedId: String, read: Boolean, now: Long, accentTint: ColorFilter, accentText: ColorProvider) {
     val context = LocalContext.current
     val time = item.time.takeIf { it > 0 }?.let { relativeTime(it, now) }
     val menu = actionStartActivity<HeadlineMenuActivity>(
@@ -394,17 +410,18 @@ private fun Headline(item: Item, source: String, feedId: String, read: Boolean, 
                 Row(GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
                     if (source.isNotEmpty()) {
                         Box(
-                            GlanceModifier.background(ImageProvider(R.drawable.glass_source_pill)).cornerRadius(100.dp)
+                            GlanceModifier.background(ImageProvider(R.drawable.glass_source_pill), colorFilter = accentTint)
+                                .cornerRadius(100.dp)
                                 .padding(horizontal = 10.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 source,
-                                style = TextStyle(GlanceTheme.colors.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                                style = TextStyle(accentText, fontSize = 12.sp, fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                             )
                         }
                     } else if (time != null) {
-                        Box(GlanceModifier.size(6.dp).background(ImageProvider(R.drawable.dot_active))) {}
+                        Box(GlanceModifier.size(6.dp).background(ImageProvider(R.drawable.dot_active), colorFilter = accentTint)) {}
                     }
                     if (time != null) {
                         Text(
@@ -437,7 +454,7 @@ private fun relativeTime(time: Long, now: Long): String {
 
 /** Made-up headlines for the widget picker and the README screenshots (WidgetScreenshotTest). */
 @Composable
-internal fun Sample() {
+internal fun Sample(accent: WidgetAccent = WidgetAccent.ORANGE) {
     val now = System.currentTimeMillis()
     val minute = DateUtils.MINUTE_IN_MILLIS
     val items = listOf(
@@ -445,10 +462,11 @@ internal fun Sample() {
         Item("Grid-scale battery storage costs drop to record low", "https://example.com/2", "The Daily Planet", now - 47 * minute),
         Item("Cities expand urban tree cover to cool summer streets", "https://example.com/3", "Metro Wire", now - 2 * 60 * minute),
         Item("Offshore wind projects add capacity along Atlantic coast", "https://example.com/4", "Ocean Journal", now - 5 * 60 * minute),
+        Item("Heat pumps overtake gas boilers in home heating sales", "https://example.com/5", "Climate Wire", now - 8 * 60 * minute),
     )
     val feed = Topic("sample", "Climate Change", "climate change", sort = SORT_DATE)
     GlanceTheme(colors = COLORS) {
         val config = Config(feeds = listOf(feed, feed.copy(id = "two"), feed.copy(id = "three")))
-        Content(config, feed, activeIndex = 0, Headlines(items, now - 2 * minute), read = setOf(items[1].link), refreshing = false)
+        Content(config, feed, activeIndex = 0, Headlines(items, now - 2 * minute), read = setOf(items[1].link), refreshing = false, accent = accent)
     }
 }

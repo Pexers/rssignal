@@ -14,17 +14,17 @@
                 <path
                     android:name="pulse_ring"
                     android:fillAlpha="0.50"
-                    android:fillColor="@color/signal"
+                    android:fillColor="#FFFFFF"
                     android:pathData="M12,7.5a4.5,4.5 0,1 0,0 9a4.5,4.5 0,1 0,0 -9z" />
             </group>
             <path
                 android:name="halo"
                 android:fillAlpha="0.22"
-                android:fillColor="@color/signal"
+                android:fillColor="#FFFFFF"
                 android:pathData="M12,4.4a7.6,7.6 0,1 0,0 15.2a7.6,7.6 0,1 0,0 -15.2z" />
             <path
                 android:name="core"
-                android:fillColor="@color/signal"
+                android:fillColor="#FFFFFF"
                 android:pathData="M12,7.5a4.5,4.5 0,1 0,0 9a4.5,4.5 0,1 0,0 -9z" />
         </vector>
     </aapt:attr>

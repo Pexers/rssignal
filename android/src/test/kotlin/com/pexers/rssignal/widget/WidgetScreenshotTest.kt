@@ -39,11 +39,22 @@ class WidgetScreenshotTest {
     @Config(qualifiers = "+night")
     fun dark() = render("dark", intArrayOf(0xFF0B1026.toInt(), 0xFF1C0F2E.toInt()), intArrayOf(0xFFFF5A1F.toInt(), 0xFF3557FF.toInt(), 0xFFB0307A.toInt()))
 
+    @Test
+    fun allAccentsRenderLight() {
+        for (accent in WidgetAccent.entries) renderWidget(accent)
+    }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun allAccentsRenderDark() {
+        for (accent in WidgetAccent.entries) renderWidget(accent)
+    }
+
     @OptIn(ExperimentalGlanceRemoteViewsApi::class)
-    private fun render(name: String, base: IntArray, glow: IntArray) {
+    private fun renderWidget(accent: WidgetAccent): Bitmap {
         val context: Context = RuntimeEnvironment.getApplication()
-        val size = DpSize(360.dp, 440.dp)
-        val views = runBlocking { GlanceRemoteViews().compose(context, size) { Sample() }.remoteViews }
+        val size = DpSize(360.dp, 560.dp)
+        val views = runBlocking { GlanceRemoteViews().compose(context, size) { Sample(accent) }.remoteViews }
 
         val density = context.resources.displayMetrics.density
         val width = (size.width.value * density).toInt()
@@ -55,11 +66,18 @@ class WidgetScreenshotTest {
         host.layout(0, 0, width, height)
         val widget = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         host.draw(Canvas(widget))
-        assertTrue("widget rendered nothing", (0 until width step 8).any { widget.getPixel(it, height / 2) != 0 })
+        assertTrue("widget rendered nothing for $accent", (0 until width step 8).any { widget.getPixel(it, height / 2) != 0 })
+        return widget
+    }
+
+    private fun render(name: String, base: IntArray, glow: IntArray) {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val density = context.resources.displayMetrics.density
+        val widget = renderWidget(WidgetAccent.ORANGE)
         save(widget, "widget-preview-$name")
 
         val margin = (28 * density).toInt()
-        val shot = Bitmap.createBitmap(width + 2 * margin, height + 2 * margin, Bitmap.Config.ARGB_8888)
+        val shot = Bitmap.createBitmap(widget.width + 2 * margin, widget.height + 2 * margin, Bitmap.Config.ARGB_8888)
         Canvas(shot).apply {
             wallpaper(this, shot.width.toFloat(), shot.height.toFloat(), base, glow)
             drawBitmap(widget, margin.toFloat(), margin.toFloat(), null)

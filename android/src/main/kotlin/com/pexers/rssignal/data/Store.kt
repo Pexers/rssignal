@@ -8,6 +8,7 @@ import com.pexers.rssignal.core.ConfigException
 import com.pexers.rssignal.core.addRead
 import com.pexers.rssignal.core.parseConfig
 import com.pexers.rssignal.core.removeRead
+import com.pexers.rssignal.widget.WidgetAccent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,6 +47,14 @@ class Store(context: Context) {
     /** Selected feed id per widget instance. Kept in memory for instant switching and persisted asynchronously. */
     private val _selectedFeeds = MutableStateFlow(readSelectedFeeds())
     val selectedFeeds: StateFlow<Map<Int, String>> = _selectedFeeds.asStateFlow()
+
+    private val _widgetAccent = MutableStateFlow(WidgetAccent.fromId(prefs.getString("widgetAccent", null)))
+    val widgetAccent: StateFlow<WidgetAccent> = _widgetAccent.asStateFlow()
+
+    fun setWidgetAccent(accent: WidgetAccent) {
+        prefs.edit { putString("widgetAccent", accent.id) }
+        _widgetAccent.value = accent
+    }
 
     fun selectedFeed(appWidgetId: Int): String? = _selectedFeeds.value[appWidgetId]
 
@@ -100,6 +109,7 @@ class Store(context: Context) {
     }
 
     private fun write(config: Config) {
+        val previousIds = _config.value.feeds.mapTo(HashSet()) { it.id }
         val out = configFile.startWrite()
         try {
             out.write(config.encode().toByteArray())
@@ -110,8 +120,12 @@ class Store(context: Context) {
         }
         _config.value = config
         val ids = config.feeds.mapTo(HashSet()) { it.id }
-        headlines.keys.retainAll(ids)
-        itemsDir.listFiles()?.forEach { if (it.name !in ids) it.delete() }
+        for (id in previousIds) {
+            if (id !in ids) {
+                headlines.remove(id)
+                File(itemsDir, id).delete()
+            }
+        }
     }
 
     private fun readConfig(): Config = try {

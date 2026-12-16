@@ -1,0 +1,12 @@
+<resources>
+    <style name="WidgetLiveDot">
+        <item name="android:indeterminate">true</item>
+        <item name="android:indeterminateDrawable">@drawable/live_dot_anim</item>
+        <item name="android:indeterminateOnly">true</item>
+        <item name="android:indeterminateTintMode">src_in</item>
+        <item name="android:maxHeight">16dp</item>
+        <item name="android:maxWidth">16dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:minWidth">0dp</item>
+    </style>
+</resources>

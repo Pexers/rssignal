@@ -19,8 +19,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,8 +38,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -69,10 +72,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -81,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.HapticFeedbackConstantsCompat
 import androidx.core.view.ViewCompat
+import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -106,7 +120,9 @@ import com.pexers.rssignal.data.Drive
 import com.pexers.rssignal.data.DrivePolicy
 import com.pexers.rssignal.data.RefreshWorker
 import com.pexers.rssignal.data.Sync
+import com.pexers.rssignal.widget.FeedWidget
 import com.pexers.rssignal.widget.FeedWidgetReceiver
+import com.pexers.rssignal.widget.WidgetAccent
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableColumn
 
@@ -168,6 +184,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
     val app = context.app
     val store = app.store
     val config by store.config.collectAsState()
+    val widgetAccent by store.widgetAccent.collectAsState()
     val driveSyncing by app.sync.driveSyncing.collectAsState()
     store.version.collectAsState().value
     val scope = rememberCoroutineScope()
@@ -328,9 +345,14 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
     if (showSettings) {
         SettingsDialog(
             settings = config.settings,
+            widgetAccent = widgetAccent,
             onChange = { s ->
                 edit { it.copy(settings = s) }
                 RefreshWorker.reschedule(app)
+            },
+            onWidgetAccentChange = { accent ->
+                store.setWidgetAccent(accent)
+                app.scope.launch { FeedWidget().updateAll(app) }
             },
             onDismiss = { showSettings = false },
         )
@@ -547,7 +569,7 @@ private fun WidgetPromptCard(onAddWidget: () -> Unit) {
 
 @Composable
 private fun DrivePill(connected: Boolean, syncing: Boolean, hasError: Boolean, onClick: () -> Unit) {
-    val okColor = if (isSystemInDarkTheme()) Color(0xFF5CC984) else Color(0xFF1F7A43)
+    val okColor = colorResource(R.color.read)
     val iconTint = when {
         syncing -> MaterialTheme.colorScheme.primary
         hasError -> MaterialTheme.colorScheme.error
@@ -635,7 +657,7 @@ private fun DriveDialog(
     onDismiss: () -> Unit,
 ) {
     val hasError = error != null
-    val okColor = if (isSystemInDarkTheme()) Color(0xFF5CC984) else Color(0xFF1F7A43)
+    val okColor = colorResource(R.color.read)
     val statusColor = when {
         hasError -> MaterialTheme.colorScheme.error
         syncing -> MaterialTheme.colorScheme.primary
@@ -802,19 +824,124 @@ private fun HiddenSourcesDialog(config: Config, onUnhide: (Hidden) -> Unit, onDi
 }
 
 @Composable
-private fun SettingsDialog(settings: Settings, onChange: (Settings) -> Unit, onDismiss: () -> Unit) {
+private fun SettingsDialog(
+    settings: Settings,
+    widgetAccent: WidgetAccent,
+    onChange: (Settings) -> Unit,
+    onWidgetAccentChange: (WidgetAccent) -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Settings") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Choice("Headlines per feed", MAX_ITEMS, settings.maxItems, { "$it" }) { onChange(settings.copy(maxItems = it)) }
                 Choice("Update every", REFRESH_MINUTES, settings.refreshMinutes, { if (it < 60) "$it min" else "${it / 60} h" }) {
                     onChange(settings.copy(refreshMinutes = it))
                 }
+                WidgetColorPicker(selected = widgetAccent, onSelect = onWidgetAccentChange)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
+}
+
+private val ORB_RIM_BRUSH = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.50f), Color.White.copy(alpha = 0.08f)),
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WidgetColorPicker(selected: WidgetAccent, onSelect: (WidgetAccent) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Widget color", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                selected.label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = colorResource(selected.textColorRes),
+            )
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                maxItemsInEachRow = 4,
+            ) {
+                for (accent in WidgetAccent.entries) {
+                    ColorOrb(
+                        color = colorResource(accent.colorRes),
+                        label = accent.label,
+                        selected = selected == accent,
+                        onClick = { onSelect(accent) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorOrb(color: Color, label: String, selected: Boolean, onClick: () -> Unit) {
+    val brush = remember(color) { orbBrush(color) }
+    Box(
+        Modifier
+            .size(42.dp)
+            .clip(CircleShape)
+            .then(if (selected) Modifier.border(2.dp, color, CircleShape) else Modifier)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .semantics { contentDescription = label }
+            .padding(4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .then(if (selected) Modifier.shadow(6.dp, CircleShape, ambientColor = color, spotColor = color) else Modifier)
+                .clip(CircleShape)
+                .background(brush)
+                .border(1.dp, ORB_RIM_BRUSH, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    painterResource(R.drawable.ic_check),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = if (color.luminance() > 0.50f) Color(0xFF14161C) else Color.White,
+                )
+            }
+        }
+    }
+}
+
+private fun orbBrush(color: Color): Brush {
+    val bright = color.luminance() > 0.50f
+    val highlight = lerp(color, Color.White, if (bright) 0.32f else 0.26f)
+    val shade = lerp(color, Color.Black, if (bright) 0.10f else 0.14f)
+    return Brush.linearGradient(
+        colorStops = arrayOf(0f to highlight, 0.52f to color, 1f to shade),
+        start = Offset.Zero,
+        end = Offset.Infinite,
     )
 }
 
@@ -832,6 +959,21 @@ private fun Choice(title: String, options: List<Int>, selected: Int, label: (Int
 @Composable
 private fun Hint(text: String) {
     Text(text, Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Preview(name = "Settings Light", widthDp = 390, heightDp = 640, showBackground = true)
+@Preview(name = "Settings Dark", widthDp = 390, heightDp = 640, showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun SettingsDialogPreview() {
+    RSSignalTheme {
+        SettingsDialog(
+            settings = Settings(maxItems = 20, refreshMinutes = 60),
+            widgetAccent = WidgetAccent.ORANGE,
+            onChange = {},
+            onWidgetAccentChange = {},
+            onDismiss = {},
+        )
+    }
 }
 
 @Preview(name = "Main Light", widthDp = 390, heightDp = 780, showBackground = true)

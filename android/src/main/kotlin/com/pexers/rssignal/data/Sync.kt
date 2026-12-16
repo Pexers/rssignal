@@ -5,6 +5,7 @@ import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
 import com.pexers.rssignal.App
+import com.pexers.rssignal.core.Config
 import com.pexers.rssignal.core.ConfigException
 import com.pexers.rssignal.core.FETCH_ITEMS
 import com.pexers.rssignal.core.Feed
@@ -69,9 +70,11 @@ class Sync(private val app: App) {
         initialToken: String? = null,
     ): Job = app.scope.launch { run(force, drive, initialToken) }
 
-    /** Refreshes newly added/stale headlines right away and debounces the Google Drive push by [EDIT_DEBOUNCE]. */
+    /** Refreshes newly added/stale headlines right away (or quietly updates widgets) and debounces Drive push. */
     fun onLocalEdit() {
-        launch(force = false, drive = DrivePolicy.NEVER)
+        app.scope.launch {
+            if (!run(force = false, drive = DrivePolicy.NEVER)) FeedWidget().updateAll(app)
+        }
         schedulePush()
     }
 
@@ -100,15 +103,19 @@ class Sync(private val app: App) {
             if (!shouldSyncDrive(DrivePolicy.IF_DIRTY)) return
             syncDrive(null)
         }
-        if (changed) run(force = false, drive = DrivePolicy.NEVER)
+        if (changed && !run(force = false, drive = DrivePolicy.NEVER)) FeedWidget().updateAll(app)
     }
 
-    /** Syncs Drive per [drive], then reloads headlines older than [STALE] (all of them with [force]). */
+    /**
+     * Syncs Drive per [drive], then reloads headlines older than [STALE] (all of them with [force]).
+     * Returns false without touching widgets when there is nothing to sync or refresh.
+     */
     suspend fun run(
         force: Boolean = false,
         drive: DrivePolicy = DrivePolicy.BACKGROUND,
         initialToken: String? = null,
-    ) {
+    ): Boolean {
+        if (!force && !shouldSyncDrive(drive) && !hasStaleFeeds(store.config.value)) return false
         val first = _pending.getAndUpdate { it + 1 } == 0
         if (first) {
             spinStarted = System.currentTimeMillis()
@@ -129,6 +136,15 @@ class Sync(private val app: App) {
             val last = _pending.updateAndGet { it - 1 } == 0
             if (last) FeedWidget().updateAll(app)
         }
+        return true
+    }
+
+    private fun staleMs(config: Config): Long =
+        minOf(STALE, maxOf(60_000L, config.settings.refreshMinutes * 60_000L - 60_000L))
+
+    private fun hasStaleFeeds(config: Config, now: Long = System.currentTimeMillis()): Boolean {
+        val threshold = staleMs(config)
+        return config.feeds.any { now - store.headlines(it.id).fetched >= threshold }
     }
 
     private fun shouldSyncDrive(policy: DrivePolicy, now: Long = System.currentTimeMillis()): Boolean =
@@ -188,13 +204,14 @@ class Sync(private val app: App) {
     /** Returns true if links were renamed after their feed titles (an edit that Drive needs). */
     private suspend fun refresh(force: Boolean): Boolean {
         val config = store.config.value
-        val staleMs = minOf(STALE, maxOf(60_000L, config.settings.refreshMinutes * 60_000L - 60_000L))
+        val threshold = staleMs(config)
         val now = System.currentTimeMillis()
+        val stale = config.feeds.filter { force || now - store.headlines(it.id).fetched >= threshold }
+        if (stale.isEmpty()) return false
         val titles = ConcurrentHashMap<String, String>()
         coroutineScope {
-            for (feed in config.feeds) {
+            for (feed in stale) {
                 val previous = store.headlines(feed.id)
-                if (!force && now - previous.fetched < staleMs) continue
                 launch(network) {
                     val fresh = fetch(feed)
                     titles[feed.id] = fresh.title
