@@ -5,6 +5,42 @@ plugins {
 
 def keystore = file('keystore.jks')
 
+def latestGitVersion = {
+    def path = providers.environmentVariable('PATH')
+        .orElse(providers.environmentVariable('Path'))
+        .orElse('')
+        .get()
+    def git = path.split(java.util.regex.Pattern.quote(File.pathSeparator))
+        .findAll { it }
+        .collectMany { [new File(it, 'git'), new File(it, 'git.exe')] }
+        .find { it.isFile() && it.canExecute() }
+    if (!git) return null
+    def exec = providers.exec {
+        workingDir = layout.projectDirectory.asFile
+        commandLine git.absolutePath, '-c', 'safe.directory=*', 'tag', '--merged', 'HEAD', '--sort=-v:refname'
+        ignoreExitValue = true
+    }
+    if (exec.result.get().exitValue != 0) return null
+    exec.standardOutput.asText.get()
+        .readLines()
+        .collect { it.trim() }
+        .find { it ==~ /^v\d+\.\d+\.\d+$/ }
+        ?.substring(1)
+}
+
+def envVersionCode = providers.environmentVariable('VERSION_CODE')
+    .filter { !it.isBlank() }
+    .map { it.toInteger() }
+    .orNull
+def envVersionName = providers.environmentVariable('VERSION_NAME')
+    .filter { !it.isBlank() }
+    .orNull
+def gitVersion = (envVersionCode != null && envVersionName != null) ? null : latestGitVersion()
+def resolvedVersionName = envVersionName ?: gitVersion ?: '0.0.0-dev'
+def resolvedVersionCode = envVersionCode ?: (gitVersion
+    ? gitVersion.tokenize('.').collect { it.toInteger() }.with { it[0] * 1_000_000 + it[1] * 1_000 + it[2] }
+    : 1)
+
 android {
     namespace = 'com.pexers.rssignal'
     compileSdk {
@@ -15,15 +51,8 @@ android {
         applicationId = 'com.pexers.rssignal'
         minSdk = 26
         targetSdk = 37
-        versionCode = providers.environmentVariable('VERSION_CODE')
-            .filter { !it.isBlank() }
-            .map { it.toInteger() }
-            .orElse(2)
-            .get()
-        versionName = providers.environmentVariable('VERSION_NAME')
-            .filter { !it.isBlank() }
-            .orElse('1.0.0')
-            .get()
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
     }
     signingConfigs {
         release {

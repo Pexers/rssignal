@@ -10,8 +10,6 @@
 [![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&logoColor=white)](#android)
 [![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF?logo=kotlin&logoColor=white)](shared)
 
-<a href="https://play.google.com/store/apps/details?id=com.pexers.rssignal"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="80"></a>
-
 [**Open the web app**](https://pexers.github.io/rssignal/) ·
 [**Download APK**](https://github.com/Pexers/rssignal/releases/latest/download/rssignal.apk) ·
 [Releases](https://github.com/Pexers/rssignal/releases) ·
@@ -72,8 +70,7 @@ latest headlines in a frosted-glass home-screen widget.
 
 ### Android
 
-Get RSSignal on [Google Play](https://play.google.com/store/apps/details?id=com.pexers.rssignal)
-or download the [latest signed APK](https://github.com/Pexers/rssignal/releases/latest/download/rssignal.apk)
+Download and install the [latest signed APK](https://github.com/Pexers/rssignal/releases/latest/download/rssignal.apk)
 from [GitHub Releases](https://github.com/Pexers/rssignal/releases) (Android 8.0 or newer).
 Open it to add your feeds, then long-press the home screen → **Widgets** → **RSSignal**.
 
