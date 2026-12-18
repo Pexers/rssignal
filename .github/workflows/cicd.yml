@@ -183,6 +183,7 @@ jobs:
         run: rm -f android/keystore.jks
       - if: steps.signing.outputs.ready == 'true'
         name: Verify APK signature and stage release assets
+        id: verify
         run: |
           mkdir -p dist
           cp android/build/outputs/apk/release/android-release.apk dist/rssignal.apk
@@ -194,7 +195,15 @@ jobs:
             echo "::error::apksigner not found under Android SDK build-tools."
             exit 1
           fi
-          "$APKSIGNER" verify --verbose --print-certs dist/rssignal.apk
+          CERT_INFO="$("$APKSIGNER" verify --verbose --print-certs dist/rssignal.apk)"
+          printf '%s\n' "$CERT_INFO"
+
+          CERT_SHA1="$(printf '%s\n' "$CERT_INFO" | awk -F': ' '/certificate SHA-1 digest:/ { gsub(/[[:space:]]/, "", $NF); print toupper($NF); exit }' | sed 's/../&:/g; s/:$//')"
+          CERT_SHA256="$(printf '%s\n' "$CERT_INFO" | awk -F': ' '/certificate SHA-256 digest:/ { gsub(/[[:space:]]/, "", $NF); print toupper($NF); exit }' | sed 's/../&:/g; s/:$//')"
+          {
+            echo "cert_sha1=$CERT_SHA1"
+            echo "cert_sha256=$CERT_SHA256"
+          } >> "$GITHUB_OUTPUT"
 
           (cd dist && sha256sum rssignal.apk > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
@@ -230,6 +239,8 @@ jobs:
         env:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
+          CERT_SHA1: ${{ steps.verify.outputs.cert_sha1 }}
+          CERT_SHA256: ${{ steps.verify.outputs.cert_sha256 }}
         run: |
           APK_SIZE="$(du -h dist/rssignal.apk | cut -f1)"
           AAB_SIZE="$(du -h dist/rssignal.aab | cut -f1)"
@@ -241,4 +252,6 @@ jobs:
             echo "- **Release:** [$TAG](https://github.com/${{ github.repository }}/releases/tag/$TAG)"
             echo "- **Play bundle:** \`rssignal.aab\` ($AAB_SIZE) + \`mapping.txt\` in workflow artifacts"
             echo "- **APK SHA-256:** \`$APK_SHA\`"
+            echo "- **Signing cert SHA-1:** \`$CERT_SHA1\`"
+            echo "- **Signing cert SHA-256:** \`$CERT_SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"
