@@ -1,4 +1,4 @@
-name: CI
+name: CI/CD
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: cicd-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -101,12 +101,10 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
-    env:
-      VERSION_CODE: ${{ github.run_number }}
-      VERSION_NAME: 1.0.${{ github.run_number }}
-      TAG: v1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -131,6 +129,40 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.signing.outputs.ready == 'true'
+        name: Compute next SemVer version
+        id: version
+        run: |
+          EXISTING_TAG="$(git tag --points-at HEAD --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | awk 'NR==1' || true)"
+          if [ -n "$EXISTING_TAG" ]; then
+            VERSION_NAME="${EXISTING_TAG#v}"
+          else
+            LAST_TAG="$(git tag --merged HEAD --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | awk 'NR==1' || true)"
+            if [ -z "$LAST_TAG" ]; then
+              VERSION_NAME="1.0.0"
+            else
+              IFS='.' read -r MAJOR MINOR PATCH <<< "${LAST_TAG#v}"
+              SUBJECTS="$(git log "${LAST_TAG}..HEAD" --format='%s')"
+              BODIES="$(git log "${LAST_TAG}..HEAD" --format='%b')"
+              if grep -Eq '^[a-z]+(\([^)]+\))?!:' <<< "$SUBJECTS" || grep -Eq '^BREAKING[ -]CHANGE:' <<< "$BODIES"; then
+                VERSION_NAME="$((10#$MAJOR + 1)).0.0"
+              elif grep -Eq '^feat(\([^)]+\))?:' <<< "$SUBJECTS"; then
+                VERSION_NAME="$((10#$MAJOR)).$((10#$MINOR + 1)).0"
+              else
+                VERSION_NAME="$((10#$MAJOR)).$((10#$MINOR)).$((10#$PATCH + 1))"
+              fi
+            fi
+          fi
+
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION_NAME"
+          VERSION_CODE="$((10#$MAJOR * 1000000 + 10#$MINOR * 1000 + 10#$PATCH))"
+          TAG="v${VERSION_NAME}"
+          echo "Resolved release: $TAG (versionCode $VERSION_CODE)"
+          {
+            echo "name=$VERSION_NAME"
+            echo "code=$VERSION_CODE"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+      - if: steps.signing.outputs.ready == 'true'
         name: Decode keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -140,6 +172,8 @@ jobs:
       - if: steps.signing.outputs.ready == 'true'
         name: Build signed release APK and Play bundle
         env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
           SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
@@ -168,6 +202,7 @@ jobs:
         name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/rssignal.apk dist/SHA256SUMS.txt --clobber
@@ -184,7 +219,7 @@ jobs:
         name: Upload Play bundle and R8 mapping
         uses: actions/upload-artifact@v7
         with:
-          name: rssignal-play-bundle-${{ env.TAG }}
+          name: rssignal-play-bundle-${{ steps.version.outputs.tag }}
           path: |
             dist/rssignal.aab
             dist/mapping.txt
@@ -192,6 +227,9 @@ jobs:
           if-no-files-found: error
       - if: steps.signing.outputs.ready == 'true'
         name: Write release summary
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
           APK_SIZE="$(du -h dist/rssignal.apk | cut -f1)"
           AAB_SIZE="$(du -h dist/rssignal.aab | cut -f1)"
