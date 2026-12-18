@@ -290,12 +290,12 @@ h1, h2, h3 { margin: 0; line-height: 1.25; }
 }
 .menu p { margin: 0; padding: 8px 12px 10px; color: var(--muted); font-size: 0.84rem; }
 .menu strong { color: var(--text); font-weight: 600; }
-.menu button {
+.menu button, .menu a {
   display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px; border: 0; border-radius: 10px;
-  background: none; font-size: 0.94rem; text-align: left; cursor: pointer;
+  background: none; font-size: 0.94rem; text-align: left; text-decoration: none; cursor: pointer;
   max-width: 300px; transition: background-color 0.12s;
 }
-.menu button .icon { width: 18px; height: 18px; color: var(--muted); flex: none; }
+.menu button .icon, .menu a .icon { width: 18px; height: 18px; color: var(--muted); flex: none; }
 .menu button .chevron { width: 16px; height: 16px; opacity: 0.7; }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 6px 4px; }
 .menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -304,7 +304,7 @@ h1, h2, h3 { margin: 0; line-height: 1.25; }
   font-size: 0.74rem; font-weight: 600; font-variant-numeric: tabular-nums; flex: none;
 }
 .menu-badge.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
-.menu button:hover { background: var(--surface-2); }
+.menu button:hover, .menu a:hover { background: var(--surface-2); }
 
 .notice {
   padding: 18px 20px; margin-bottom: 14px;
@@ -445,17 +445,21 @@ input:not([type="radio"]):disabled, select:disabled { color: var(--muted); backg
 .foot p { margin: 0; }
 .foot a { color: var(--text); font-weight: 500; text-decoration: none; }
 .foot a:hover { color: var(--accent); }
-.foot .star {
-  display: inline-flex; align-items: center; gap: 7px; margin-top: 10px; padding: 6px 14px;
+.foot-actions {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 10px;
+}
+.foot-pill {
+  display: inline-flex; align-items: center; gap: 7px; padding: 6px 14px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
   transition: border-color 0.15s, color 0.15s, transform 0.15s;
 }
-.foot .star:hover { border-color: var(--accent); transform: translateY(-1px); }
+.foot-pill:hover { border-color: var(--accent); transform: translateY(-1px); }
+.foot-pill .icon { width: 16px; height: 16px; }
 .foot .legal { margin-top: 8px; color: var(--muted); font-size: 0.78rem; font-weight: 400; }
 .gh { width: 16px; height: 16px; fill: currentColor; }
-.foot .star:hover .gh { animation: wiggle 0.5s ease; }
+.foot-pill.star:hover .gh { animation: wiggle 0.5s ease; }
 @keyframes wiggle { 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
-@media (prefers-reduced-motion: reduce) { .foot .star:hover, .foot .star:hover .gh { transform: none; animation: none; } }
+@media (prefers-reduced-motion: reduce) { .foot-pill:hover, .foot-pill.star:hover .gh { transform: none; animation: none; } }
 
 .doc { max-width: 660px; margin: 32px auto 64px; padding: 0 20px; }
 .doc h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -0.025em; margin-bottom: 12px; }

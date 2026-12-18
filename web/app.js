@@ -494,10 +494,13 @@ async function preview() {
 function positionPopover(menu, anchor, align = 'end') {
   if (!menu.matches(':popover-open')) menu.showPopover();
   const r = anchor.getBoundingClientRect();
-  const below = r.bottom + 6 + menu.offsetHeight < innerHeight;
+  const spaceBelow = innerHeight - r.bottom - 8;
+  const spaceAbove = r.top - 8;
+  const below = menu.offsetHeight + 6 <= spaceBelow || spaceBelow >= spaceAbove;
   const x = align === 'start' ? r.left : r.right - menu.offsetWidth;
+  const y = below ? r.bottom + 6 : r.top - menu.offsetHeight - 6;
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8))}px`;
-  menu.style.top = `${below ? r.bottom + 6 : r.top - menu.offsetHeight - 6}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8))}px`;
 }
 
 function openAppMenu(button) {
@@ -846,6 +849,7 @@ function init() {
   $('menu-settings').onclick = () => { $('app-menu').hidePopover(); openSettings(); };
   $('menu-hidden').onclick = () => { $('app-menu').hidePopover(); openHidden(); };
   $('menu-proxy').onclick = () => { $('app-menu').hidePopover(); openProxy(); };
+  $('menu-apk').onclick = () => $('app-menu').hidePopover();
 
   document.querySelectorAll('dialog').forEach((d) => {
     d.addEventListener('click', (e) => { if (e.target === d) d.close(); });

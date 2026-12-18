@@ -59,8 +59,10 @@ Everything builds and runs in Docker (on Windows, run through WSL: `wsl -d Ubunt
 
 ## Self-hosting & releases
 
-If you fork RSSignal and want Drive sync or signed releases:
+If you fork RSSignal and want Drive sync, GitHub Pages, or automated signed releases:
 
-- **Google Cloud:** Enable the Google Drive API with scope `https://www.googleapis.com/auth/drive.appdata`. Create a **Web** OAuth client (set its ID in [`web/config.js`](web/config.js)) and **Android** OAuth clients for package `com.pexers.rssignal` matching your Play App Signing SHA-1 certificate(s) (plus `com.pexers.rssignal.debug` with your local debug keystore SHA-1 for phone testing).
-- **GitHub Pages:** Set Pages source to **GitHub Actions** ([pages.yml](.github/workflows/pages.yml)).
-- **Android release workflow:** Add repo secrets `KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, and `SIGNING_KEY_PASSWORD`, then run [android-release.yml](.github/workflows/android-release.yml).
+- **Google Cloud:** Enable the Google Drive API with scope `https://www.googleapis.com/auth/drive.appdata`. Create a **Web** OAuth client (set its ID in [`web/config.js`](web/config.js)) and **Android** OAuth clients for package `com.pexers.rssignal` matching both your Play App Signing SHA-1 certificate (for Google Play installs) and your release/upload keystore SHA-1 (for sideloaded GitHub Releases APKs), plus `com.pexers.rssignal.debug` with your local debug keystore SHA-1 for phone testing.
+- **GitHub Pages:** Set Pages source to **GitHub Actions** ([ci.yml](.github/workflows/ci.yml)).
+- **Automated CI/CD ([ci.yml](.github/workflows/ci.yml)):** Runs `web` and `android` checks on every push and pull request. On `main` (and manual runs), once checks pass:
+  - `deploy-web` deploys the tested static site to GitHub Pages.
+  - `release-android` decodes the repo secrets (`KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`), builds a signed universal APK (`rssignal.apk`) and Play bundle (`rssignal.aab`) with version `1.0.<run_number>`, verifies the APK signature with `apksigner`, publishes a GitHub Release (`v1.0.<run_number>`) with `rssignal.apk` and `SHA256SUMS.txt`, and uploads `rssignal.aab` + R8 `mapping.txt` as a 90-day workflow artifact for manual Google Play uploads.
