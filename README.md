@@ -65,6 +65,9 @@ latest headlines in a frosted-glass home-screen widget.
   way around.
 - **Works offline.** The web app is an installable PWA, and both apps keep the
   last headlines they fetched.
+- **Automatic APK updates.** Sideloaded Android installs check GitHub Releases,
+  verify the downloaded APK against `SHA256SUMS.txt`, and launch the installer
+  directly from inside the app.
 
 ## Getting started
 
@@ -72,6 +75,7 @@ latest headlines in a frosted-glass home-screen widget.
 
 Download and install the [latest signed APK](https://github.com/Pexers/rssignal/releases/latest/download/rssignal.apk)
 from [GitHub Releases](https://github.com/Pexers/rssignal/releases) (Android 8.0 or newer).
+Future releases update directly inside the app.
 Open it to add your feeds, then long-press the home screen → **Widgets** → **RSSignal**.
 
 ### Web

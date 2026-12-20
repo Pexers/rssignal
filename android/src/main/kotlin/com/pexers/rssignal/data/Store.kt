@@ -210,6 +210,10 @@ class Store(context: Context) {
         get() = prefs.getLong("widgetPreviewVersion", -1)
         set(value) = prefs.edit { putLong("widgetPreviewVersion", value) }
 
+    var lastUpdateCheck: Long
+        get() = prefs.getLong("lastUpdateCheck", 0L)
+        set(value) = prefs.edit { putLong("lastUpdateCheck", value) }
+
     private companion object {
         const val WIDGET_FEED_PREFIX = "widget_feed_"
     }

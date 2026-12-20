@@ -4,6 +4,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -147,5 +148,16 @@ class CoreTest {
         val bare = rss("hnrss.org/frontpage")!!
         assertEquals(listOf("https://hnrss.org/frontpage", "hnrss.org"), listOf(bare.url, bare.name))
         assertEquals("https://www.google.com/search?q=x&tbm=nws", rss("https://www.google.com/search?q=x&tbm=nws")!!.url)
+    }
+
+    @Test
+    fun semVerComparesReleaseTagsAndSkipsDevBuilds() {
+        assertTrue(isNewerVersion("1.0.0", "v1.0.1"))
+        assertTrue(isNewerVersion("1.0.9", "v1.1.0"))
+        assertTrue(isNewerVersion("1.9.9", "v2.0.0"))
+        assertFalse(isNewerVersion("1.2.0", "v1.2.0"))
+        assertFalse(isNewerVersion("1.2.1", "v1.2.0"))
+        assertFalse(isNewerVersion("0.0.0-dev", "v1.0.0"))
+        assertNull(parseSemVer("invalid"))
     }
 }

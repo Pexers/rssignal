@@ -53,6 +53,7 @@ android {
         targetSdk = 37
         versionCode = resolvedVersionCode
         versionName = resolvedVersionName
+        buildConfigField 'String', 'GITHUB_REPO', '"Pexers/rssignal"'
     }
     signingConfigs {
         release {
@@ -79,6 +80,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         jniLibs {

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.pexers.rssignal.data.Store
 import com.pexers.rssignal.data.Sync
+import com.pexers.rssignal.update.AppUpdater
 import com.pexers.rssignal.widget.publishWidgetPreview
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ class App : Application() {
     }
     val store: Store by lazy { Store(this) }
     val sync: Sync by lazy { Sync(this) }
+    val updater: AppUpdater by lazy { AppUpdater(BuildConfig.GITHUB_REPO, BuildConfig.VERSION_NAME) }
 
     /** Outlives screens, so a sync started by an edit finishes after the editor closes. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
