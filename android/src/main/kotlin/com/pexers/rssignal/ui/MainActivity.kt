@@ -102,7 +102,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.HapticFeedbackConstantsCompat
 import androidx.core.view.ViewCompat
-import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -429,12 +428,13 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
             updateStatus = updateStatus,
             updateStatusError = updateStatusError,
             onChange = { s ->
+                val intervalChanged = s.refreshMinutes != config.settings.refreshMinutes
                 edit { it.copy(settings = s) }
-                RefreshWorker.reschedule(app)
+                if (intervalChanged) RefreshWorker.reschedule(app)
             },
             onWidgetAccentChange = { accent ->
                 store.setWidgetAccent(accent)
-                app.scope.launch { FeedWidget().updateAll(app) }
+                app.scope.launch { FeedWidget.updateAllIfPresent(app) }
             },
             onCheckUpdates = {
                 if (!updateChecking) {

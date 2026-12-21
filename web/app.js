@@ -7,8 +7,8 @@ import {
 import { loadConfig, saveConfig, loadItems, saveItems, clearItems, meta, setMeta, loadRead, saveRead, invalidateCache } from './lib/store.js';
 import { fetchFeeds, callProxy, PROXY_VERSION, PROXY_BAD_KEY } from './lib/fetch.js';
 
-const STALE = 10 * 60 * 1000;
 const EDIT_DEBOUNCE = 5 * 1000;
+const GRACE_MS = 60 * 1000;
 const LIVE_TICK = 60 * 1000;
 const LANGUAGES = languages();
 const SORTS = sorts();
@@ -34,6 +34,8 @@ const icon = (name) => {
 
 let config = loadConfig();
 let refreshing = false;
+let refreshAgain = false;
+let refreshAgainForce = false;
 let syncing = false;
 let syncTimer;
 let syncAgain = false;
@@ -291,29 +293,56 @@ function ago(t) {
   return new Date(t).toLocaleDateString();
 }
 
+function refreshTimestamps() {
+  const feed = selected();
+  const updated = document.querySelector('.feed-updated');
+  const fetched = feed && loadItems(feed.id)?.fetched;
+  if (updated && fetched) updated.textContent = ` · updated ${ago(fetched)}`;
+}
+
 // ---------- Loading ----------
 
 function refreshMs() {
   return (config.settings?.refreshMinutes || 60) * 60 * 1000;
 }
 
+function staleLimit() {
+  return Math.max(GRACE_MS, refreshMs() - GRACE_MS);
+}
+
+function isFeedStale(id, limit, now) {
+  const e = loadItems(id);
+  if (!e) return true;
+  const last = Math.max(e.fetched || 0, e.attempted || 0);
+  return !last || now - last >= limit;
+}
+
 async function refresh(force = false) {
-  if (refreshing || !config.feeds.length) return;
-  const limit = Math.min(STALE, Math.max(60 * 1000, refreshMs() - 60 * 1000));
-  const stale = force || config.feeds.some((f) => {
-    const e = loadItems(f.id);
-    return !e || Date.now() - e.fetched >= limit;
-  });
-  if (!stale) return;
+  if (!config.feeds.length) return;
+  if (refreshing) {
+    refreshAgain = true;
+    refreshAgainForce ||= force;
+    return;
+  }
+  const now = Date.now();
+  const limit = staleLimit();
+  const stale = force ? [...config.feeds] : config.feeds.filter((f) => isFeedStale(f.id, limit, now));
+  if (!stale.length) return;
   refreshing = true;
   spin(true);
   try {
-    const { results, proxyVersion } = await fetchFeeds(config.feeds, config.proxy);
+    const attemptAt = Date.now();
+    const fetchedUrls = new Map(stale.map((f) => [f.id, feedUrl(f)]));
+    const { results, proxyVersion } = await fetchFeeds(stale, config.proxy);
+    const currentById = new Map(config.feeds.map((f) => [f.id, feedUrl(f)]));
     for (const [id, r] of results) {
+      if (currentById.get(id) !== fetchedUrls.get(id)) continue;
       const prev = loadItems(id);
+      const failed = !!(r.error || r.needsProxy);
       // On a failed refresh keep showing the last good headlines, with the error.
       const items = r.items.length || !prev ? r.items : prev.items;
-      saveItems(id, { ...r, items, fetched: r.error || r.needsProxy ? prev?.fetched || 0 : Date.now() });
+      const fetched = failed ? (prev?.fetched || 0) : Date.now();
+      saveItems(id, { ...r, items, fetched, attempted: failed ? attemptAt : fetched });
     }
     if (proxyVersion) setMeta({ proxyVersion });
     const feeds = config.feeds.map((f) => titledFeed(f, results.get(f.id)?.title || '') || f);
@@ -325,6 +354,12 @@ async function refresh(force = false) {
     refreshing = false;
     spin(false);
     render();
+    if (refreshAgain) {
+      const nextForce = refreshAgainForce;
+      refreshAgain = false;
+      refreshAgainForce = false;
+      refresh(nextForce);
+    }
   }
 }
 
@@ -367,7 +402,7 @@ function addFeed(fields) {
   config.feeds.push(feed);
   setMeta({ selected: feed.id });
   commit();
-  refresh(true);
+  refresh(false);
 }
 
 function fillSelect(select, options) {
@@ -638,6 +673,7 @@ async function sync(interactive = false) {
     const remote = await d.readRemote();
     if (config !== local) { syncAgain = true; return; }
     const before = JSON.stringify(local.feeds);
+    const beforeById = new Map(local.feeds.map((f) => [f.id, feedUrl(f)]));
     const { config: next, push } = mergeConfigs(local, remote, !meta().lastSync);
     if (push) await d.writeRemote(next);
     if (config !== local) { syncAgain = true; return; }
@@ -646,7 +682,10 @@ async function sync(interactive = false) {
     setMeta({ driveConnected: true, lastSync: Date.now(), driveDirty: false, driveError: null });
     if (JSON.stringify(config.feeds) !== before) {
       clearItems(config.feeds.map((f) => f.id));
-      refresh(true);
+      for (const f of config.feeds) {
+        if (beforeById.has(f.id) && beforeById.get(f.id) !== feedUrl(f)) saveItems(f.id, null);
+      }
+      refresh(false);
     }
   } catch (e) {
     const msg = e instanceof TypeError || e instanceof SyntaxError || !e?.message
@@ -933,7 +972,7 @@ function init() {
       const changed = feedUrl(config.feeds[i]) !== feedUrl(feed);
       config.feeds[i] = feed;
       commit();
-      if (changed) { saveItems(feed.id, null); refresh(true); }
+      if (changed) { saveItems(feed.id, null); refresh(false); }
     } else {
       addFeed(feed);
     }
@@ -967,23 +1006,18 @@ function init() {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
+    refreshTimestamps();
     if (!syncing && canAutoSync()) sync();
     refresh();
   });
   addEventListener('online', () => {
     if (GOOGLE_CLIENT_ID && meta().driveConnected && meta().driveDirty && hasDriveToken()) sync();
   });
-  // Auto-refreshes feeds on the configured interval and keeps relative timestamps fresh.
+  // Auto-refreshes stale feeds on the configured interval and keeps relative timestamps fresh.
   setInterval(() => {
     if (document.visibilityState !== 'visible') return;
-    const feed = selected();
-    const updated = document.querySelector('.feed-updated');
-    const fetched = feed && loadItems(feed.id)?.fetched;
-    if (updated && fetched) updated.textContent = ` · updated ${ago(fetched)}`;
-    if (!refreshing && config.feeds.some((f) => {
-      const e = loadItems(f.id);
-      return !e || Date.now() - e.fetched >= refreshMs();
-    })) refresh(true);
+    refreshTimestamps();
+    if (!refreshing) refresh(false);
   }, LIVE_TICK);
   // Another tab changed the config, Drive session, or cached headlines.
   addEventListener('storage', (e) => {

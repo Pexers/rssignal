@@ -36,12 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.glance.appwidget.updateAll
 import com.pexers.rssignal.R
 import com.pexers.rssignal.app
 import com.pexers.rssignal.core.hide
-import com.pexers.rssignal.data.RefreshWorker
-import com.pexers.rssignal.data.Sync
 import com.pexers.rssignal.widget.FeedWidget
 import kotlinx.coroutines.launch
 
@@ -77,14 +74,14 @@ class HeadlineMenuActivity : ComponentActivity() {
 
         fun toggleRead() {
             if (isRead) app.store.markUnread(link) else app.store.markRead(link)
-            app.scope.launch { FeedWidget().updateAll(app) }
+            app.scope.launch { FeedWidget.updateAllIfPresent(app) }
             finish()
         }
 
         fun hide(everywhere: Boolean) {
             app.store.edit { it.hide(source, if (everywhere) null else feed.id) }
             // Redraw right away so the headline disappears, then upload immediately (dialog is closing).
-            app.scope.launch { FeedWidget().updateAll(app) }
+            app.scope.launch { FeedWidget.updateAllIfPresent(app) }
             app.sync.flushPending()
             finish()
         }

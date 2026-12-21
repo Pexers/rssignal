@@ -1,5 +1,6 @@
 <resources>
     <color name="widget_icon">#ECEBE8</color>
+    <color name="widget_dot_inactive">#FFFFFF</color>
     <color name="read">#5CC984</color>
 
     <color name="widget_accent_orange">#FF5A1F</color>

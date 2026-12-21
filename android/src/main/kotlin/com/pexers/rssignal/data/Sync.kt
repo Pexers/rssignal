@@ -1,6 +1,5 @@
 package com.pexers.rssignal.data
 
-import androidx.glance.appwidget.updateAll
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
@@ -25,6 +24,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -71,7 +72,7 @@ class Sync(private val app: App) {
     /** Refreshes newly added/stale headlines right away (or quietly updates widgets) and debounces Drive push. */
     fun onLocalEdit() {
         app.scope.launch {
-            if (!run(force = false, drive = DrivePolicy.NEVER)) FeedWidget().updateAll(app)
+            if (!run(force = false, drive = DrivePolicy.NEVER)) FeedWidget.updateAllIfPresent(app)
         }
         schedulePush()
     }
@@ -108,48 +109,78 @@ class Sync(private val app: App) {
             if (!shouldSyncDrive(DrivePolicy.IF_DIRTY)) return
             syncDrive(null)
         }
-        if (changed && !run(force = false, drive = DrivePolicy.NEVER)) FeedWidget().updateAll(app)
+        if (changed && !run(force = false, drive = DrivePolicy.NEVER)) FeedWidget.updateAllIfPresent(app)
     }
 
     /**
-     * Syncs Drive per [drive], then reloads headlines older than [STALE] (all of them with [force]).
-     * Returns false without touching widgets when there is nothing to sync or refresh.
+     * Syncs Drive per [drive], then reloads headlines older than the configured refresh interval
+     * (all of them with [force]). Only spins widgets when feeds are actually fetched.
+     * Returns true when widget updates were triggered.
      */
     suspend fun run(
         force: Boolean = false,
         drive: DrivePolicy = DrivePolicy.BACKGROUND,
         initialToken: String? = null,
     ): Boolean {
-        if (!force && !shouldSyncDrive(drive) && !hasStaleFeeds(store.config.value)) return false
-        val first = _pending.getAndUpdate { it + 1 } == 0
-        if (first) {
-            spinStarted = System.currentTimeMillis()
-            FeedWidget().updateAll(app)
+        val driveNeeded = shouldSyncDrive(drive)
+        val feedsNeeded = force || hasStaleFeedsIo(store.config.value)
+        if (!driveNeeded && !feedsNeeded) return false
+
+        var remoteChanged = false
+        var spun = false
+        var renamed = false
+
+        suspend fun startSpinner() {
+            if (spun) return
+            spun = true
+            val first = _pending.getAndUpdate { it + 1 } == 0
+            if (first) {
+                spinStarted = System.currentTimeMillis()
+                FeedWidget.updateAllIfPresent(app)
+            }
         }
+
+        if (feedsNeeded) startSpinner()
         try {
             mutex.withLock {
-                if (shouldSyncDrive(drive)) syncDrive(initialToken)
-                if (refresh(force)) schedulePush()
+                if (shouldSyncDrive(drive)) {
+                    remoteChanged = syncDrive(initialToken)
+                }
+                val config = store.config.value
+                val now = System.currentTimeMillis()
+                val stale = withContext(Dispatchers.IO) { staleFeeds(config, force, now) }
+                if (stale.isNotEmpty()) {
+                    startSpinner()
+                    renamed = refresh(config, stale, force)
+                }
             }
-            if (force) {
+            if (renamed) schedulePush()
+            if (force && spun) {
                 val elapsed = (System.currentTimeMillis() - spinStarted).coerceAtLeast(0L)
                 val turns = maxOf(1L, (elapsed + SPIN_MS - 1) / SPIN_MS)
                 val remaining = turns * SPIN_MS - elapsed
                 if (remaining > 0) delay(remaining)
             }
         } finally {
-            val last = _pending.updateAndGet { it - 1 } == 0
-            if (last) FeedWidget().updateAll(app)
+            if (spun) {
+                val last = _pending.updateAndGet { it - 1 } == 0
+                if (last) FeedWidget.updateAllIfPresent(app)
+            }
         }
-        return true
+        if (!spun && remoteChanged) {
+            FeedWidget.updateAllIfPresent(app)
+            return true
+        }
+        return spun
     }
 
-    private fun staleMs(config: Config): Long =
-        minOf(STALE, maxOf(60_000L, config.settings.refreshMinutes * 60_000L - 60_000L))
+    private suspend fun hasStaleFeedsIo(config: Config, now: Long = System.currentTimeMillis()): Boolean =
+        withContext(Dispatchers.IO) { staleFeeds(config, force = false, now = now).isNotEmpty() }
 
-    private fun hasStaleFeeds(config: Config, now: Long = System.currentTimeMillis()): Boolean {
-        val threshold = staleMs(config)
-        return config.feeds.any { now - store.headlines(it.id).fetched >= threshold }
+    private fun staleFeeds(config: Config, force: Boolean, now: Long): List<Feed> {
+        if (force) return config.feeds
+        val threshold = staleMs(config.settings.refreshMinutes)
+        return config.feeds.filter { isStale(store.headlines(it.id), threshold, now) }
     }
 
     private fun shouldSyncDrive(policy: DrivePolicy, now: Long = System.currentTimeMillis()): Boolean =
@@ -178,7 +209,9 @@ class Sync(private val app: App) {
                 val clean = store.replace(local, config)
                 remoteChanged = clean && config != local
                 if (clean) store.driveDirty = false
-                if (config.settings.refreshMinutes != local.settings.refreshMinutes) RefreshWorker.reschedule(app)
+                if (remoteChanged && config.settings.refreshMinutes != local.settings.refreshMinutes) {
+                    RefreshWorker.reschedule(app)
+                }
                 store.synced = true
                 store.driveNeedsAuth = false
                 store.lastSync = System.currentTimeMillis()
@@ -212,20 +245,22 @@ class Sync(private val app: App) {
     }
 
     /** Returns true if links were renamed after their feed titles (an edit that Drive needs). */
-    private suspend fun refresh(force: Boolean): Boolean {
-        val config = store.config.value
-        val threshold = staleMs(config)
-        val now = System.currentTimeMillis()
-        val stale = config.feeds.filter { force || now - store.headlines(it.id).fetched >= threshold }
+    private suspend fun refresh(config: Config, stale: List<Feed>, force: Boolean): Boolean {
         if (stale.isEmpty()) return false
         val titles = ConcurrentHashMap<String, String>()
         coroutineScope {
             for (feed in stale) {
-                val previous = store.headlines(feed.id)
                 launch(network) {
-                    val fresh = fetch(feed)
+                    val previous = store.headlines(feed.id)
+                    val attemptAt = System.currentTimeMillis()
+                    val fresh = fetch(feed, force)
                     titles[feed.id] = fresh.title
-                    store.saveHeadlines(feed.id, if (fresh.error == null) fresh else previous.copy(error = fresh.error))
+                    val next = if (fresh.error == null) {
+                        fresh.copy(attempted = fresh.fetched)
+                    } else {
+                        previous.copy(error = fresh.error, attempted = attemptAt)
+                    }
+                    store.saveHeadlines(feed.id, next, expectedSource = feed.source)
                 }
             }
         }
@@ -235,8 +270,11 @@ class Sync(private val app: App) {
         return true
     }
 
-    private fun fetch(feed: Feed): Headlines = try {
-        app.http.newCall(Request.Builder().url(feed.source).build()).execute().use { res ->
+    private fun fetch(feed: Feed, force: Boolean): Headlines = try {
+        val req = Request.Builder().url(feed.source)
+        // Explicit user refresh bypasses fresh max-age cache entries while still allowing 304 ETag/Last-Modified revalidation.
+        if (force) req.cacheControl(NO_CACHE)
+        app.http.newCall(req.build()).execute().use { res ->
             val parsed = if (res.isSuccessful) FeedParser.parse(res.body.byteStream(), res.body.contentType()?.charset()?.name()) else null
             when {
                 !res.isSuccessful -> Headlines(error = "Couldn’t load this site.")
@@ -249,11 +287,21 @@ class Sync(private val app: App) {
     }
 
     companion object {
-        const val STALE = 10 * 60 * 1000L
         const val EDIT_DEBOUNCE = 5 * 1000L
         const val BACKGROUND_PULL_INTERVAL = 24 * 60 * 60 * 1000L
         /** Matches the 800ms loop duration in res/drawable/refresh_spin.xml and web/app.js. */
         private const val SPIN_MS = 800L
+        private const val GRACE_MS = 60_000L
+        private val NO_CACHE = CacheControl.Builder().noCache().build()
+
+        /** Honors the user's refresh interval with a 1-minute grace window for background scheduler jitter. */
+        internal fun staleMs(refreshMinutes: Int): Long =
+            maxOf(GRACE_MS, refreshMinutes.toLong() * 60_000L - GRACE_MS)
+
+        internal fun isStale(headlines: Headlines, thresholdMs: Long, now: Long): Boolean {
+            val last = maxOf(headlines.fetched, headlines.attempted)
+            return last <= 0L || now - last >= thresholdMs
+        }
 
         internal fun shouldSyncDrive(
             connected: Boolean,

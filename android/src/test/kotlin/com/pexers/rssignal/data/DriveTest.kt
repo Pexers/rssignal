@@ -4,9 +4,11 @@ import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Status
 import com.pexers.rssignal.core.Config
+import com.pexers.rssignal.core.Settings
 import com.pexers.rssignal.core.Topic
 import com.pexers.rssignal.widget.WidgetAccent
 import com.pexers.rssignal.widget.WidgetRenderCache
+import com.pexers.rssignal.widget.formatUpdatedTime
 import android.widget.RemoteViews
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
@@ -21,6 +23,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import java.net.InetSocketAddress
+import java.util.Calendar
 
 @RunWith(RobolectricTestRunner::class)
 class DriveTest {
@@ -236,6 +239,8 @@ class DriveTest {
             read = emptyList(),
             accent = WidgetAccent.ORANGE,
             nightMode = 0,
+            is24Hour = true,
+            localeTag = "en-US",
             minW = 180,
             minH = 110,
             maxW = 360,
@@ -252,16 +257,104 @@ class DriveTest {
         assertEquals(rv1, WidgetRenderCache.get(10, "f1", snap, now = t0 + WidgetRenderCache.TTL_MS - 1))
         assertNull(WidgetRenderCache.get(10, "f1", snap, now = t0 + WidgetRenderCache.TTL_MS))
 
-        // Snapshot change (version, read, accent, size, night mode) invalidates immediately.
+        // Snapshot change (version, accent, time format, locale, etc.) invalidates immediately.
         WidgetRenderCache.put(10, "f1", snap, rv1, now = t0)
         assertNull(WidgetRenderCache.get(10, "f1", snap.copy(version = 2), now = t0))
         WidgetRenderCache.put(10, "f1", snap, rv1, now = t0)
         assertNull(WidgetRenderCache.get(10, "f1", snap.copy(accent = WidgetAccent.BLUE), now = t0))
+        WidgetRenderCache.put(10, "f1", snap, rv1, now = t0)
+        assertNull(WidgetRenderCache.get(10, "f1", snap.copy(is24Hour = false), now = t0))
 
         // Clearing one widget leaves other widgets untouched.
         WidgetRenderCache.clear(10)
         assertNull(WidgetRenderCache.get(10, "f1", snap, now = t0))
         assertEquals(rv2, WidgetRenderCache.get(20, "f1", snap, now = t0))
         WidgetRenderCache.clear(20)
+    }
+
+    @Test
+    fun stalenessHonorsConfiguredRefreshIntervalAndAttemptCooldown() {
+        val minute = 60_000L
+        assertEquals(9 * minute, Sync.staleMs(10))
+        assertEquals(29 * minute, Sync.staleMs(30))
+        assertEquals(59 * minute, Sync.staleMs(60))
+        assertEquals(179 * minute, Sync.staleMs(180))
+
+        val now = 1_000_000_000L
+        val threshold = Sync.staleMs(60)
+        // Freshly fetched feed is not stale after 15 or 58 minutes, only at >= 59 minutes.
+        assertFalse(Sync.isStale(Headlines(fetched = now - 15 * minute), threshold, now))
+        assertFalse(Sync.isStale(Headlines(fetched = now - 58 * minute), threshold, now))
+        assertTrue(Sync.isStale(Headlines(fetched = now - 59 * minute), threshold, now))
+
+        // Never-loaded feed is immediately stale.
+        assertTrue(Sync.isStale(Headlines(), threshold, now))
+
+        // Failed fetch without prior items respects attempted cooldown instead of hammering every trigger.
+        assertFalse(Sync.isStale(Headlines(fetched = 0L, error = "Offline", attempted = now - 10 * minute), threshold, now))
+        assertTrue(Sync.isStale(Headlines(fetched = 0L, error = "Offline", attempted = now - 59 * minute), threshold, now))
+    }
+
+    @Test
+    fun refreshWorkerInitialDelayWaitsUntilEarliestDueFeed() {
+        val minute = 60_000L
+        val now = 1_000_000_000L
+        val f1 = Topic("f1", "Climate", "climate")
+        val f2 = Topic("f2", "Energy", "energy")
+        val config = Config(feeds = listOf(f1, f2), settings = Settings(refreshMinutes = 60))
+
+        // All fresh: waits until the oldest feed hits the 60m interval.
+        val fresh = mapOf("f1" to Headlines(fetched = now - 10 * minute), "f2" to Headlines(fetched = now - 25 * minute))
+        assertEquals(35 * minute, RefreshWorker.initialDelayMs(config, { fresh.getValue(it) }, now))
+
+        // Unloaded feed runs immediately (0ms delay).
+        val unloaded = mapOf("f1" to Headlines(fetched = now - 5 * minute), "f2" to Headlines())
+        assertEquals(0L, RefreshWorker.initialDelayMs(config, { unloaded.getValue(it) }, now))
+
+        // Overdue feed clamps to 0ms.
+        val overdue = mapOf("f1" to Headlines(fetched = now - 90 * minute), "f2" to Headlines(fetched = now - 5 * minute))
+        assertEquals(0L, RefreshWorker.initialDelayMs(config, { overdue.getValue(it) }, now))
+
+        // Empty feed list waits a full interval instead of firing immediately.
+        assertEquals(60 * minute, RefreshWorker.initialDelayMs(Config(settings = Settings(refreshMinutes = 60)), { Headlines() }, now))
+    }
+
+    @Test
+    fun storeIgnoresStaleSourceWritesAndClearsOnSourceChange() {
+        val context = RuntimeEnvironment.getApplication()
+        val store = Store(context)
+        val f1 = Topic("f1", "Climate", "climate")
+        store.edit { it.copy(feeds = listOf(f1)) }
+        store.saveHeadlines("f1", Headlines(listOf(Item("Old", "https://example.com/1", "Wire", 1L)), fetched = 100L, attempted = 100L), expectedSource = f1.source)
+        assertEquals(100L, Store(context).headlines("f1").fetched)
+        assertEquals(100L, Store(context).headlines("f1").attempted)
+
+        // Changing the feed's source clears cached headlines automatically and rejects late writes for the old source.
+        val f1Changed = f1.copy(query = "renewable energy")
+        store.edit { it.copy(feeds = listOf(f1Changed)) }
+        assertEquals(0L, store.headlines("f1").fetched)
+        store.saveHeadlines("f1", Headlines(listOf(Item("Stale", "https://example.com/old", "Wire", 2L)), fetched = 200L), expectedSource = f1.source)
+        assertEquals(0L, store.headlines("f1").fetched)
+    }
+
+    @Test
+    fun widgetUpdatedTimeFormatsAbsoluteClockInsteadOfFrozenJustNow() {
+        val context = RuntimeEnvironment.getApplication()
+        val cal = Calendar.getInstance().apply {
+            set(2026, Calendar.MAY, 15, 14, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val now = cal.timeInMillis
+        val justFetched = formatUpdatedTime(context, now - 5_000L, now)
+        assertTrue("Expected 'Updated <time>', got '$justFetched'", justFetched.startsWith("Updated "))
+        assertFalse("Should not freeze 'Just now'", justFetched.contains("Just now", ignoreCase = true))
+
+        val yesterday = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }.timeInMillis
+        assertTrue(formatUpdatedTime(context, yesterday, now).startsWith("Updated Yesterday, "))
+
+        val older = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -3) }.timeInMillis
+        val olderText = formatUpdatedTime(context, older, now)
+        assertTrue(olderText.startsWith("Updated "))
+        assertFalse(olderText.contains("Yesterday"))
     }
 }

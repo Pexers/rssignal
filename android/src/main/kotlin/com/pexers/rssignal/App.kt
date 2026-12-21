@@ -2,6 +2,7 @@ package com.pexers.rssignal
 
 import android.app.Application
 import android.content.Context
+import com.pexers.rssignal.data.RefreshWorker
 import com.pexers.rssignal.data.Store
 import com.pexers.rssignal.data.Sync
 import com.pexers.rssignal.update.AppUpdater
@@ -32,7 +33,10 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        scope.launch(Dispatchers.IO) { store.preloadHeadlines() }
+        scope.launch(Dispatchers.IO) {
+            store.preloadHeadlines()
+            RefreshWorker.ensureScheduled(this@App)
+        }
         scope.launch { publishWidgetPreview(this@App) }
     }
 }

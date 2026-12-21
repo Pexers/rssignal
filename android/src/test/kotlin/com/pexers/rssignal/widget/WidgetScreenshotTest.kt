@@ -4,16 +4,31 @@ import android.appwidget.AppWidgetHostView
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.glance.GlanceTheme
 import androidx.glance.appwidget.ExperimentalGlanceRemoteViewsApi
 import androidx.glance.appwidget.GlanceRemoteViews
+import androidx.glance.material3.ColorProviders
+import com.pexers.rssignal.R
+import com.pexers.rssignal.core.Config as CoreConfig
+import com.pexers.rssignal.core.SORT_DATE
+import com.pexers.rssignal.core.Topic
+import com.pexers.rssignal.data.Headlines
+import com.pexers.rssignal.data.Item
+import com.pexers.rssignal.ui.DarkColors
+import com.pexers.rssignal.ui.LightColors
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,6 +63,85 @@ class WidgetScreenshotTest {
     @Config(qualifiers = "+night")
     fun allAccentsRenderDark() {
         for (accent in WidgetAccent.entries) renderWidget(accent)
+    }
+
+    @Test
+    @Config(qualifiers = "+night")
+    fun switchingFeedsClearsAccentTintFromInactivePageDotsOnReapplyDark() = assertPageDotsReapply(expectedAlphaRange = 0x30..0x4A)
+
+    @Test
+    fun switchingFeedsClearsAccentTintFromInactivePageDotsOnReapplyLight() = assertPageDotsReapply(expectedAlphaRange = 0x28..0x40)
+
+    @OptIn(ExperimentalGlanceRemoteViewsApi::class)
+    private fun assertPageDotsReapply(expectedAlphaRange: IntRange) {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val size = DpSize(360.dp, 560.dp)
+        val feeds = List(4) { i -> Topic("f$i", "Feed ${i + 1}", "topic $i", sort = SORT_DATE) }
+        val config = CoreConfig(feeds = feeds)
+        val headlines = Headlines(
+            listOf(Item("Headline", "https://example.com/1", "Wire", System.currentTimeMillis() - 60_000L)),
+            fetched = System.currentTimeMillis() - 60_000L,
+        )
+        val colors = ColorProviders(light = LightColors, dark = DarkColors)
+        val composer = GlanceRemoteViews()
+
+        fun composeAt(activeIndex: Int) = runBlocking {
+            composer.compose(context, size) {
+                GlanceTheme(colors = colors) {
+                    Content(config, feeds[activeIndex], activeIndex, headlines, emptySet(), refreshing = false, accent = WidgetAccent.ORANGE)
+                }
+            }.remoteViews
+        }
+
+        val density = context.resources.displayMetrics.density
+        val width = (size.width.value * density).toInt()
+        val height = (size.height.value * density).toInt()
+        val host = AppWidgetHostView(context)
+        val root = composeAt(0).apply(context, host)
+        host.addView(root)
+        // Step across every feed reusing the inflated view hierarchy via reapply(), mirroring AppWidgetHostView.
+        for (step in listOf(1, 2, 3)) composeAt(step).reapply(context, root)
+
+        host.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        host.layout(0, 0, width, height)
+
+        val dotHeight = (6 * density).toInt()
+        val inactiveWidth = (6 * density).toInt()
+        val activeWidth = (18 * density).toInt()
+        val allImages = mutableListOf<ImageView>()
+        fun collect(v: View) {
+            if (v is ImageView) allImages.add(v)
+            if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i))
+        }
+        collect(root)
+        val dotViews = allImages.filter { iv ->
+            iv.height in (dotHeight - 1)..(dotHeight + 1) &&
+                (iv.width in (inactiveWidth - 1)..(inactiveWidth + 1) || iv.width in (activeWidth - 1)..(activeWidth + 1)) &&
+                iv.drawable != null
+        }
+        assertEquals("Expected 4 pager dots, found ${dotViews.size}", 4, dotViews.size)
+
+        val expectedAccent = ContextCompat.getColor(context, WidgetAccent.ORANGE.colorRes)
+        val expectedInactive = ContextCompat.getColor(context, R.color.widget_dot_inactive)
+        for ((index, iv) in dotViews.withIndex()) {
+            val bmp = Bitmap.createBitmap(iv.width, iv.height, Bitmap.Config.ARGB_8888)
+            iv.draw(Canvas(bmp))
+            val center = bmp.getPixel(iv.width / 2, iv.height / 2)
+            val alpha = Color.alpha(center)
+            if (index == 3) {
+                assertEquals("Active dot should have accent color", expectedAccent, center)
+            } else {
+                assertTrue("Inactive dot $index should keep expected translucency (alpha=$alpha)", alpha in expectedAlphaRange)
+                // Premultiplied alpha rounding at ~20% alpha can shift unpremultiplied channels by up to ±5; orange leak shifts R by >200.
+                assertTrue(
+                    "Inactive dot $index leaked accent tint (rgb=#${(center and 0x00FFFFFF).toString(16)})",
+                    kotlin.math.abs(Color.red(center) - Color.red(expectedInactive)) <= 6 &&
+                        kotlin.math.abs(Color.green(center) - Color.green(expectedInactive)) <= 6 &&
+                        kotlin.math.abs(Color.blue(center) - Color.blue(expectedInactive)) <= 6,
+                )
+            }
+            bmp.recycle()
+        }
     }
 
     @OptIn(ExperimentalGlanceRemoteViewsApi::class)

@@ -21,7 +21,13 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /** The latest headlines of a feed. On a failed refresh the previous items stay, with the [error]. [title] isn't stored. */
-data class Headlines(val items: List<Item> = emptyList(), val fetched: Long = 0, val error: String? = null, val title: String = "")
+data class Headlines(
+    val items: List<Item> = emptyList(),
+    val fetched: Long = 0,
+    val error: String? = null,
+    val title: String = "",
+    val attempted: Long = 0,
+)
 
 /** Device-local state: the config (same file format as Drive), cached headlines and sync status. */
 class Store(context: Context) {
@@ -29,6 +35,9 @@ class Store(context: Context) {
     private val itemsDir = File(context.noBackupFilesDir, "items")
     private val prefs = context.getSharedPreferences("rssignal", Context.MODE_PRIVATE)
     private val headlines = ConcurrentHashMap<String, Headlines>()
+    private val headlineLocks = ConcurrentHashMap<String, Any>()
+
+    private fun headlineLock(id: String): Any = headlineLocks.computeIfAbsent(id) { Any() }
 
     private val _config = MutableStateFlow(readConfig())
     val config: StateFlow<Config> = _config.asStateFlow()
@@ -108,7 +117,7 @@ class Store(context: Context) {
     }
 
     private fun write(config: Config) {
-        val previousIds = _config.value.feeds.mapTo(HashSet()) { it.id }
+        val previous = _config.value.feeds.associate { it.id to it.source }
         val out = configFile.startWrite()
         try {
             out.write(config.encode().toByteArray())
@@ -118,11 +127,13 @@ class Store(context: Context) {
             throw e
         }
         _config.value = config
-        val ids = config.feeds.mapTo(HashSet()) { it.id }
-        for (id in previousIds) {
-            if (id !in ids) {
-                headlines.remove(id)
-                File(itemsDir, id).delete()
+        val current = config.feeds.associate { it.id to it.source }
+        for ((id, oldSource) in previous) {
+            if (current[id] != oldSource) {
+                synchronized(headlineLock(id)) {
+                    headlines.remove(id)
+                    AtomicFile(File(itemsDir, id)).delete()
+                }
             }
         }
     }
@@ -148,21 +159,38 @@ class Store(context: Context) {
         }
     }
 
-    fun saveHeadlines(id: String, value: Headlines) {
-        if (_config.value.feeds.none { it.id == id }) return
-        headlines[id] = value
-        itemsDir.mkdirs()
-        File(itemsDir, id).writeText(value.toJson().toString())
+    fun saveHeadlines(id: String, value: Headlines, expectedSource: String? = null) {
+        synchronized(headlineLock(id)) {
+            val current = _config.value.feeds.firstOrNull { it.id == id } ?: return
+            if (expectedSource != null && current.source != expectedSource) return
+            headlines[id] = value
+            itemsDir.mkdirs()
+            val atomic = AtomicFile(File(itemsDir, id))
+            val out = atomic.startWrite()
+            try {
+                out.write(value.toJson().toString().toByteArray())
+                atomic.finishWrite(out)
+            } catch (e: Exception) {
+                atomic.failWrite(out)
+                throw e
+            }
+        }
     }
 
     /** Clears cached headlines for a feed whose source URL/query changed so it refetches immediately. */
-    fun clearHeadlines(id: String) {
+    fun clearHeadlines(id: String) = synchronized(headlineLock(id)) {
         headlines.remove(id)
-        File(itemsDir, id).delete()
+        AtomicFile(File(itemsDir, id)).delete()
     }
 
     private fun readHeadlines(id: String): Headlines = try {
-        File(itemsDir, id).takeIf { it.exists() }?.readText()?.let { headlinesFrom(JSONObject(it)) } ?: Headlines()
+        val file = File(itemsDir, id)
+        val atomic = AtomicFile(file)
+        if (!file.exists() && !File(itemsDir, "$id.bak").exists()) {
+            Headlines()
+        } else {
+            headlinesFrom(JSONObject(atomic.readFully().decodeToString()))
+        }
     } catch (_: IOException) {
         Headlines()
     } catch (_: JSONException) {
@@ -221,6 +249,7 @@ class Store(context: Context) {
 
 private fun Headlines.toJson() = JSONObject()
     .put("fetched", fetched)
+    .put("attempted", attempted)
     .putOpt("error", error)
     .put("items", JSONArray(items.map { JSONObject().put("t", it.title).put("l", it.link).put("s", it.source).put("d", it.time) }))
 
@@ -230,5 +259,5 @@ private fun headlinesFrom(o: JSONObject): Headlines {
         val it = a.getJSONObject(i)
         Item(it.getString("t"), it.getString("l"), it.optString("s"), it.optLong("d"))
     }
-    return Headlines(items, o.optLong("fetched"), o.optString("error").ifEmpty { null })
+    return Headlines(items, o.optLong("fetched"), o.optString("error").ifEmpty { null }, attempted = o.optLong("attempted"))
 }

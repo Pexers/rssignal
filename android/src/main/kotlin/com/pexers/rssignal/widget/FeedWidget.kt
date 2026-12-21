@@ -1,11 +1,13 @@
 package com.pexers.rssignal.widget
 
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.widget.RemoteViews
 import androidx.compose.runtime.Composable
@@ -41,8 +43,9 @@ import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.lazy.LazyColumn
-import androidx.glance.appwidget.lazy.items
+import androidx.glance.appwidget.lazy.itemsIndexed
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.updateAll
 import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
@@ -80,6 +83,9 @@ import com.pexers.rssignal.ui.ReadActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 private val MENU_FEED = ActionParameters.Key<String>(HeadlineMenuActivity.EXTRA_FEED)
@@ -132,6 +138,16 @@ class FeedWidget : GlanceAppWidget() {
     override suspend fun providePreview(context: Context, widgetCategory: Int) {
         provideContent { Sample() }
     }
+
+    companion object {
+        fun hasWidgets(context: Context): Boolean =
+            AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, FeedWidgetReceiver::class.java)).isNotEmpty()
+
+        /** Skips Glance DataStore lookup when no widgets are pinned. */
+        suspend fun updateAllIfPresent(context: Context) {
+            if (hasWidgets(context)) FeedWidget().updateAll(context)
+        }
+    }
 }
 
 /**
@@ -148,6 +164,8 @@ internal object WidgetRenderCache {
         val read: List<String>,
         val accent: WidgetAccent,
         val nightMode: Int,
+        val is24Hour: Boolean,
+        val localeTag: String,
         val minW: Int,
         val minH: Int,
         val maxW: Int,
@@ -171,6 +189,8 @@ internal object WidgetRenderCache {
             read = store.read.value,
             accent = store.widgetAccent.value,
             nightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK,
+            is24Hour = DateFormat.is24HourFormat(context),
+            localeTag = Locale.getDefault().toLanguageTag(),
             minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
             minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
             maxW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH),
@@ -220,7 +240,12 @@ class FeedWidgetReceiver : GlanceAppWidgetReceiver() {
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        RefreshWorker.schedule(context)
+        RefreshWorker.ensureScheduled(context)
+    }
+
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        super.onUpdate(context, appWidgetManager, appWidgetIds)
+        RefreshWorker.ensureScheduled(context)
     }
 
     override fun onDisabled(context: Context) {
@@ -255,10 +280,11 @@ private suspend fun stepFeed(context: Context, glanceId: GlanceId, delta: Int) {
     val targetFeedId = store.selectedFeed(widgetId) ?: return
     val manager = AppWidgetManager.getInstance(context)
     val options = manager.getAppWidgetOptions(widgetId)
-    val canCache = Build.VERSION.SDK_INT > Build.VERSION_CODES.S && context.app.sync.pending.value == 0
-    val snapshot = if (canCache) WidgetRenderCache.snapshot(context, options) else null
+    val pendingBefore = context.app.sync.pending.value
+    val snapshot = WidgetRenderCache.snapshot(context, options)
+    val canCache = Build.VERSION.SDK_INT > Build.VERSION_CODES.S && pendingBefore == 0
 
-    if (snapshot != null) {
+    if (canCache) {
         WidgetRenderCache.get(widgetId, targetFeedId, snapshot)?.let { cached ->
             manager.updateAppWidget(widgetId, cached)
             return
@@ -268,12 +294,15 @@ private suspend fun stepFeed(context: Context, glanceId: GlanceId, delta: Int) {
     // Compose directly in-process to skip WorkManager SessionWorker cold-start latency and warm double-recomposition.
     val views = runCatching { FeedWidget().compose(context, glanceId, options = options) }.getOrNull()
     if (views != null) {
-        if (snapshot != null && context.app.sync.pending.value == 0 && WidgetRenderCache.snapshot(context, options) == snapshot) {
+        val currentSnapshot = WidgetRenderCache.snapshot(context, options)
+        val pendingNow = context.app.sync.pending.value
+        val stillFresh = currentSnapshot == snapshot && pendingNow == pendingBefore
+        if (canCache && stillFresh) {
             WidgetRenderCache.put(widgetId, targetFeedId, snapshot, views)
         }
-        // Drop stale frames if the user tapped again while compose() was running.
+        // Drop stale frames if the user tapped again or a sync finished while compose() was running.
         if (store.selectedFeed(widgetId) == targetFeedId) {
-            manager.updateAppWidget(widgetId, views)
+            if (stillFresh) manager.updateAppWidget(widgetId, views) else FeedWidget().update(context, glanceId)
         }
     } else {
         FeedWidget().update(context, glanceId)
@@ -296,8 +325,9 @@ internal fun Content(
     refreshing: Boolean,
     accent: WidgetAccent = WidgetAccent.ORANGE,
 ) {
+    val context = LocalContext.current
     val now = System.currentTimeMillis()
-    val updated = headlines?.fetched?.takeIf { it > 0 }?.let { relativeTime(it, now) }
+    val updated = headlines?.fetched?.takeIf { it > 0 }?.let { formatUpdatedTime(context, it, now) }
     val all = headlines?.items.orEmpty()
     val items = remember(config, feed?.id, headlines) {
         if (feed != null && all.isNotEmpty()) config.visible(feed.id, all, Item::source, Item::link, Item::time) else emptyList()
@@ -365,7 +395,7 @@ internal fun Content(
                     all.isEmpty() -> Message("No headlines right now.", actionRunCallback<RefreshAction>(), showPager)
                     items.isEmpty() -> Message("Every headline here is from a source you hid.", actionStartActivity<MainActivity>(), showPager)
                     else -> LazyColumn(GlanceModifier.fillMaxSize()) {
-                        items(items, itemId = { it.first.link.hashCode().toLong() }) { (item, source) ->
+                        itemsIndexed(items, itemId = { idx, pair -> stableItemId(pair.first.link, idx) }) { _, (item, source) ->
                             Box(GlanceModifier.fillMaxWidth().padding(bottom = 8.dp)) {
                                 Headline(item, source, feed.id, item.link in read, now, accentTint, accentText)
                             }
@@ -404,18 +434,20 @@ private fun FeedPager(feedCount: Int, activeIndex: Int, accentTint: ColorFilter,
 
 @Composable
 private fun PageDots(feedCount: Int, activeIndex: Int, accentTint: ColorFilter, accentText: ColorProvider) {
+    val inactiveTint = ColorFilter.tint(ColorProvider(R.color.widget_dot_inactive))
     Row(GlanceModifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (feedCount <= 6) {
             for (i in 0 until feedCount) {
                 if (i > 0) Spacer(GlanceModifier.width(5.dp))
                 val active = i == activeIndex
+                // Always apply a tint so RemoteViews.reapply() overwrites any previous active dot's ColorFilter.
                 Box(
                     GlanceModifier
                         .width(if (active) 18.dp else 6.dp)
                         .height(6.dp)
                         .background(
                             ImageProvider(if (active) R.drawable.dot_active else R.drawable.dot_inactive),
-                            colorFilter = if (active) accentTint else null,
+                            colorFilter = if (active) accentTint else inactiveTint,
                         ),
                 ) {}
             }
@@ -550,6 +582,26 @@ private fun Headline(item: Item, source: String, feedId: String, read: Boolean, 
 private fun Slot(height: Dp, modifier: GlanceModifier = GlanceModifier, content: @Composable () -> Unit) {
     Spacer(GlanceModifier.width(4.dp))
     Box(modifier.width(48.dp).height(height), contentAlignment = Alignment.Center) { content() }
+}
+
+// Glance reserves negative itemIds in [Long.MIN_VALUE, ReservedItemIdRangeEnd]; keep IDs non-negative.
+private fun stableItemId(link: String, index: Int): Long =
+    ((link.hashCode().toLong() and 0x7FFF_FFFFL) shl 16) or (index.toLong() and 0xFFFFL)
+
+/** Formats the widget header timestamp as an absolute time so it never freezes on "Just now". */
+internal fun formatUpdatedTime(context: Context, fetched: Long, now: Long = System.currentTimeMillis()): String {
+    val time = DateFormat.getTimeFormat(context).format(Date(fetched))
+    val calFetched = Calendar.getInstance().apply { timeInMillis = fetched }
+    val calNow = Calendar.getInstance().apply { timeInMillis = now }
+    val sameYear = calFetched.get(Calendar.YEAR) == calNow.get(Calendar.YEAR)
+    val sameDay = sameYear && calFetched.get(Calendar.DAY_OF_YEAR) == calNow.get(Calendar.DAY_OF_YEAR)
+    if (sameDay) return "Updated $time"
+    val calYesterday = (calNow.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+    val isYesterday = calFetched.get(Calendar.YEAR) == calYesterday.get(Calendar.YEAR) &&
+        calFetched.get(Calendar.DAY_OF_YEAR) == calYesterday.get(Calendar.DAY_OF_YEAR)
+    if (isYesterday) return "Updated Yesterday, $time"
+    val date = DateUtils.formatDateTime(context, fetched, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
+    return "Updated $date"
 }
 
 private fun relativeTime(time: Long, now: Long): String {
