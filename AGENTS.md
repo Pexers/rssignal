@@ -1,18 +1,33 @@
-# Agent notes
+# AGENTS.md
 
-Stack: Kotlin Multiplatform core, Android with Compose + Glance, a plain ES-module web app, Google Drive sync, all built in Docker. Structure, stack, commands and setup are in [CONTRIBUTING.md](CONTRIBUTING.md).
+RSSignal uses a Kotlin Multiplatform core (`shared/`), Android app with Compose and Glance (`android/`), plain ES-module web app (`web/`), and Google Drive sync. See [CONTRIBUTING.md](CONTRIBUTING.md) for structure, stack, and Docker commands.
 
-- **Docker only.** Never install toolchains on the host. macOS (Apple Silicon too) runs it as is; on Windows, run Docker through WSL: `wsl -d Ubuntu --cd /mnt/c/<repo path> -- docker …`.
-- **Check both apps.** After any change run `sh check.sh` (what CI runs: core, web and Android tests, a debug APK, then the local web app on :8080). Web and Android share code and a synced file, so a change on one side is only done when both pass.
-- **One source of logic.** Feed URLs, link parsing, config validation, hidden sources (`Hidden.kt`) and the sync merge live in `shared/src/commonMain` and nowhere else. The web app imports them from `web/core/rssignal.mjs` (generated, not committed) through the API in `shared/src/jsMain/.../web/Web.kt`; Android uses the module directly. Don't re-implement them in `web/` or `android/`. Renaming an `@JsExport` breaks the web app; the web tests catch it.
-- **Fixtures are the contract.** `fixtures/` is read by the core tests (`shared/src/jvmTest`), the web tests (`test/`) and the Android parser tests. Change behaviour by updating a fixture first, then make all three pass. Feed parsing exists three times (`proxy/Code.gs`, `web/lib/fetch.js`, `android/.../FeedParser.kt`) because each platform has its own XML parser; keep them returning the same items for the fixtures.
-- **No regression testing.** Don't spend effort on regression testing or add/maintain tests purely for regression coverage.
-- **Config format.** `rssignal.json` (Drive) is read and written only through `Config.kt` (`normalize`/`toMap`). The web app updates instantly but phones run older versions, and older clients drop what they don't know and their next edit overwrites Drive without it. So any new field, feed type or change of meaning must bump `CONFIG_VERSION` (older apps then stop syncing and ask for an update instead of losing data), and `normalize` must keep reading the previous versions. The config holds `feeds`, `settings`, `proxy` and `hidden` (sources hidden in one feed or in all).
-- **Hidden sources and sorting.** Both apps fetch `FETCH_ITEMS` (100) headlines per feed in feed order (the parsers preserve feed order) and filter/sort at display time with `Config.visible` (`visibleItems` on the web), which trims to `maxItems` and sorts newest-first except for relevance-sorted topics. So hiding, unhiding and switching sort order are instant and need no refetch. A headline's ⋮ opens options (share, copy link, mark read/unread, hide source) on both apps (on the widget it opens `HeadlineMenuActivity`, a dialog, then redraws the widget). Unhide from the Hidden sources list in each app. Read marks are per device and never synced (`addRead`/`removeRead` in `Hidden.kt`).
-- **Proxy.** `proxy/Code.gs` is copied by users into their own Apps Script. Keep the literal `var KEY = '__KEY__'` (the web app fills it in) and bump `VERSION` together with `PROXY_VERSION` in `web/lib/fetch.js` whenever the code changes; the web tests check they match, and that its errors match `web/lib/fetch.js`.
-- **Web.** Plain ES modules, no framework and no bundler. Keep it small: no new runtime dependencies. New files the app needs offline go in `SHELL` in `web/sw.js` (tested).
-- **One product.** UI text never mentions Android, web, browser or phone; use the same wording for the same thing on both sides.
-- **Android.** Glance widget plus one Compose editor; network and parsing on `Dispatchers.IO`; all syncs go through `Sync.run`, which serializes them. `android/proguard-rules.pro` keeps `ActionCallback` no-arg constructors under R8 full mode so widget buttons work in release builds. Visually inspect Compose screens headlessly in Docker with `android preview list/render :android`. The CLI can't render Glance, so the widget is rendered by `WidgetScreenshotTest` (Robolectric) into `android/build/screenshots`.
-- **Widget look.** A "glass" card: translucent gradient shape drawables with a bright 1dp rim (`res/drawable{,-night}/widget_glass.xml`, `glass_chip.xml`, `glass_pill.xml`, `glass_source_pill.xml`). Widgets can't blur the wallpaper, and software rendering ignores Glance `cornerRadius`, so keep corners and gradients in the drawables. Widgets can't take horizontal swipes (the launcher owns them), so feeds change with the arrows. After changing it, refresh the picker preview (`drawable{,-night}-nodpi/widget_preview.webp`) and the Play screenshots from the test output.
-- **Store and brand assets.** The Play listing (text, icon, feature graphic, screenshots) lives in `fastlane/metadata/android/en-US` in the standard fastlane layout; README images live in `.github/assets`. Play screenshots must keep the long side at most twice the short side.
-- **Dependencies.** Use current stable versions from trusted publishers, declared in `gradle/libs.versions.toml`. JDK 25 (LTS) everywhere: `Dockerfile`, `android/Dockerfile` and `.github/workflows/cicd.yml`.
+## Commands
+
+- Test both apps: `sh check.sh`. Because web and Android share code and a synced file, both sides must pass.
+- Render Compose previews headlessly: `android preview list/render :android`.
+- Render Glance widget screenshots into `android/build/screenshots`: run `WidgetScreenshotTest` (the CLI cannot render Glance).
+
+## Architecture
+
+- Keep shared logic only in `shared/src/commonMain` (feed URLs, link parsing, configuration validation, `Hidden.kt`, sync merge). Web imports it via generated `web/core/rssignal.mjs` (`Web.kt`), and Android uses `:shared` directly. Renaming an `@JsExport` breaks the web app.
+- Keep `web/` as plain ES modules with no framework, bundler, or new runtime dependencies. Add any new offline file to `SHELL` in `web/sw.js`.
+- Run Android network and parsing on `Dispatchers.IO`, route all syncs through `Sync.run` (serialized), and keep `ActionCallback` no-arg constructors in `android/proguard-rules.pro` for R8 full mode.
+- Declare Gradle dependencies in `gradle/libs.versions.toml` and use JDK 25 (LTS) in `Dockerfile`, `android/Dockerfile`, and `.github/workflows/cicd.yml`.
+
+## Sync and proxy
+
+- Read and write `rssignal.json` only through `Config.kt` (`normalize` and `toMap`). For any new field, feed type, or meaning change, bump `CONFIG_VERSION` (so older phones stop syncing instead of dropping unknown fields) and keep `normalize` reading prior versions.
+- Both apps fetch `FETCH_ITEMS` (100) headlines in feed order and filter or sort at display time via `Config.visible` (`visibleItems` on web), so hiding, unhiding, and sort changes happen without refetching. Headline `⋮` opens options (`HeadlineMenuActivity` on the widget), and read marks stay per device (`addRead` and `removeRead` in `Hidden.kt`).
+- In `proxy/Code.gs`, keep the literal `var KEY = '__KEY__'` (filled in by the web app), and bump `VERSION` together with `PROXY_VERSION` in `web/lib/fetch.js` whenever the proxy changes.
+
+## UI and assets
+
+- Use identical wording across web and Android, and never mention Android, web, browser, or phone in UI text.
+- Style the Glance widget glass card in shape drawables (`res/drawable{,-night}/widget_glass.xml`, `glass_chip.xml`, `glass_pill.xml`, `glass_source_pill.xml`), because widgets cannot blur the wallpaper and software rendering ignores Glance `cornerRadius`. Switch feeds with arrows because the launcher owns horizontal swipes. After widget styling changes, refresh `drawable{,-night}-nodpi/widget_preview.webp` and Play screenshots from test output.
+- Store Play listing assets in `fastlane/metadata/android/en-US` (Play screenshots must have long side at most 2x short side) and README images in `.github/assets`.
+
+## Testing
+
+- Treat `fixtures/` as the contract across core (`shared/src/jvmTest`), web (`test/`), and Android parser tests. Update a fixture first when changing behavior.
+- Keep all three XML parsers (`proxy/Code.gs`, `web/lib/fetch.js`, `android/.../FeedParser.kt`) returning identical items for the fixtures.
