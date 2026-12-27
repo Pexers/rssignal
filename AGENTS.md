@@ -13,6 +13,7 @@ RSSignal uses a Kotlin Multiplatform core (`shared/`), Android app with Compose 
 - Keep shared logic only in `shared/src/commonMain` (feed URLs, link parsing, configuration validation, `Hidden.kt`, sync merge). Web imports it via generated `web/core/rssignal.mjs` (`Web.kt`), and Android uses `:shared` directly. Renaming an `@JsExport` breaks the web app.
 - Keep `web/` as plain ES modules with no framework, bundler, or new runtime dependencies. Add any new offline file to `SHELL` in `web/sw.js`.
 - Run Android network and parsing on `Dispatchers.IO`, route all syncs through `Sync.run` (serialized), and keep `ActionCallback` no-arg constructors in `android/proguard-rules.pro` for R8 full mode.
+- Android automatic updates (`update/` package: `AppUpdater.kt`, `UpdateManager.kt`, `UpdateUi.kt`) read GitHub Releases `/releases/latest` with `ETag` caching, compare SemVer with `isNewerVersion` (`0.0.0-dev` never prompts), make sure that the APK SHA-256 matches the release asset digest or `SHA256SUMS.txt`, and install through `PackageInstaller` sessions.
 - Declare Gradle dependencies in `gradle/libs.versions.toml` and use JDK 25 (LTS) in `Dockerfile`, `android/Dockerfile`, and `.github/workflows/cicd.yml`.
 
 ## Sync and proxy

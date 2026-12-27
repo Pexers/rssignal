@@ -45,7 +45,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,7 +54,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -68,11 +66,9 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +87,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -128,14 +125,14 @@ import com.pexers.rssignal.data.Drive
 import com.pexers.rssignal.data.DrivePolicy
 import com.pexers.rssignal.data.RefreshWorker
 import com.pexers.rssignal.data.Sync
-import com.pexers.rssignal.update.AppUpdater
 import com.pexers.rssignal.update.ReleaseUpdate
+import com.pexers.rssignal.update.UpdateBanner
+import com.pexers.rssignal.update.UpdateEffect
 import com.pexers.rssignal.widget.FeedWidget
 import com.pexers.rssignal.widget.FeedWidgetReceiver
 import com.pexers.rssignal.widget.WidgetAccent
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableColumn
-import java.io.File
 
 class MainActivity : ComponentActivity() {
     private var shared by mutableStateOf<String?>(null)
@@ -198,10 +195,11 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
     val activity = context.findActivity()
     val app = context.app
     val store = app.store
-    val updater = app.updater
+    val updates = app.updates
     val config by store.config.collectAsState()
     val widgetAccent by store.widgetAccent.collectAsState()
     val driveSyncing by app.sync.driveSyncing.collectAsState()
+    val updateState by updates.state.collectAsState()
     store.version.collectAsState().value
     val scope = rememberCoroutineScope()
 
@@ -214,42 +212,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
     var driveError by rememberSaveable { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
-    var availableUpdate by remember { mutableStateOf<ReleaseUpdate?>(null) }
-    var updateDialogOpen by remember { mutableStateOf(false) }
-    var updateChecking by remember { mutableStateOf(false) }
-    var updateStatus by remember { mutableStateOf<String?>(null) }
-    var updateStatusError by remember { mutableStateOf(false) }
-    var updateDownloading by remember { mutableStateOf(false) }
-    var updateProgress by remember { mutableFloatStateOf(0f) }
-    var updateError by remember { mutableStateOf<String?>(null) }
-    var pendingApkInstall by remember { mutableStateOf<File?>(null) }
-
-    LaunchedEffect(Unit) {
-        val now = System.currentTimeMillis()
-        if (now - store.lastUpdateCheck >= AppUpdater.AUTO_CHECK_INTERVAL_MS) {
-            store.lastUpdateCheck = now
-            runCatching { updater.checkForUpdate() }.getOrNull()?.let { release ->
-                availableUpdate = release
-            }
-        }
-    }
-
-    val installPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        val apk = pendingApkInstall
-        if (apk != null && AppUpdater.canInstallPackages(context)) {
-            pendingApkInstall = null
-            context.startActivity(AppUpdater.installIntent(context, apk))
-        }
-    }
-
-    fun triggerApkInstall(apkFile: File) {
-        if (AppUpdater.canInstallPackages(context)) {
-            context.startActivity(AppUpdater.installIntent(context, apkFile))
-        } else {
-            pendingApkInstall = apkFile
-            installPermLauncher.launch(AppUpdater.unknownSourcesIntent(context))
-        }
-    }
+    UpdateEffect(updates)
 
     val widgetManager = remember(context) { AppWidgetManager.getInstance(context) }
     val widgetProvider = remember(context) { ComponentName(context, FeedWidgetReceiver::class.java) }
@@ -324,7 +287,7 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
         driveConnected = store.driveConnected,
         driveSyncing = store.driveConnected && (driveSyncing || refreshing),
         driveHasError = hasDriveError,
-        availableUpdate = availableUpdate,
+        availableUpdate = updateState.available,
         onRefresh = {
             if (!refreshing) {
                 refreshing = true
@@ -340,17 +303,13 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
         },
         onAdd = { adding = "" },
         onAddWidget = ::addWidget,
-        onOpenUpdate = {
-            updateError = null
-            updateDialogOpen = true
-        },
+        onOpenUpdate = updates::openDialog,
         onSelectFeed = { editing = it.id },
         onMoveFeed = { from, to -> edit { c -> c.copy(feeds = c.feeds.toMutableList().apply { add(to, removeAt(from)) }) } },
         onOpenDrive = { showDrive = true },
         onOpenHidden = { showHidden = true },
         onOpenSettings = {
-            updateStatus = null
-            updateStatusError = false
+            updates.clearManualMessage()
             showSettings = true
         },
     )
@@ -424,9 +383,10 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
             settings = config.settings,
             widgetAccent = widgetAccent,
             appVersion = BuildConfig.VERSION_NAME,
-            checkingUpdates = updateChecking,
-            updateStatus = updateStatus,
-            updateStatusError = updateStatusError,
+            showUpdateCheck = !updates.isManagedByPlayStore,
+            checkingUpdates = updateState.checking,
+            updateStatus = updateState.manualMessage,
+            updateStatusError = updateState.manualError,
             onChange = { s ->
                 val intervalChanged = s.refreshMinutes != config.settings.refreshMinutes
                 edit { it.copy(settings = s) }
@@ -437,65 +397,12 @@ private fun Editor(shared: String?, onSharedHandled: () -> Unit) {
                 app.scope.launch { FeedWidget.updateAllIfPresent(app) }
             },
             onCheckUpdates = {
-                if (!updateChecking) {
-                    updateChecking = true
-                    updateStatus = null
-                    updateStatusError = false
-                    scope.launch {
-                        runCatching { updater.checkForUpdate() }
-                            .onSuccess { release ->
-                                updateChecking = false
-                                store.lastUpdateCheck = System.currentTimeMillis()
-                                if (release != null) {
-                                    availableUpdate = release
-                                    updateError = null
-                                    showSettings = false
-                                    updateDialogOpen = true
-                                } else {
-                                    updateStatus = "RSSignal is up to date (${BuildConfig.VERSION_NAME})."
-                                }
-                            }
-                            .onFailure { e ->
-                                updateChecking = false
-                                updateStatus = e.message ?: "Could not check for updates."
-                                updateStatusError = true
-                            }
-                    }
-                }
+                updates.checkNow { showSettings = false }
             },
             onDismiss = {
-                updateStatus = null
-                updateStatusError = false
+                updates.clearManualMessage()
                 showSettings = false
             },
-        )
-    }
-
-    val upd = availableUpdate
-    if (updateDialogOpen && upd != null) {
-        UpdateDialog(
-            update = upd,
-            downloading = updateDownloading,
-            progress = updateProgress,
-            error = updateError,
-            onInstall = {
-                updateDownloading = true
-                updateProgress = 0f
-                updateError = null
-                scope.launch {
-                    runCatching {
-                        updater.downloadAndVerify(upd, File(context.cacheDir, "updates")) { frac -> updateProgress = frac }
-                    }.onSuccess { file ->
-                        updateDownloading = false
-                        updateDialogOpen = false
-                        triggerApkInstall(file)
-                    }.onFailure { e ->
-                        updateDownloading = false
-                        updateError = e.message ?: "Update download failed."
-                    }
-                }
-            },
-            onDismiss = { updateDialogOpen = false },
         )
     }
 
@@ -673,7 +580,11 @@ private fun EditorScreen(
             ) {
                 if (availableUpdate != null) {
                     item {
-                        UpdateBanner(tag = availableUpdate.tag, onUpdate = onOpenUpdate)
+                        UpdateBanner(
+                            appName = stringResource(R.string.app_name),
+                            tag = availableUpdate.tag,
+                            onUpdate = onOpenUpdate,
+                        )
                         if (hasWidget && config.feeds.isNotEmpty()) Spacer(Modifier.height(4.dp))
                     }
                 }
@@ -698,29 +609,6 @@ private fun EditorScreen(
                     item { FeedsList(config.feeds, onSelectFeed, onMoveFeed) }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun UpdateBanner(tag: String, onUpdate: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "RSSignal $tag available",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
-            TextButton(onClick = onUpdate) { Text("Update") }
         }
     }
 }
@@ -1024,6 +912,7 @@ private fun SettingsDialog(
     settings: Settings,
     widgetAccent: WidgetAccent,
     appVersion: String,
+    showUpdateCheck: Boolean,
     checkingUpdates: Boolean,
     updateStatus: String?,
     updateStatusError: Boolean,
@@ -1045,94 +934,49 @@ private fun SettingsDialog(
                     onChange(settings.copy(refreshMinutes = it))
                 }
                 WidgetColorPicker(selected = widgetAccent, onSelect = onWidgetAccentChange)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = !checkingUpdates, onClick = onCheckUpdates)
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                if (showUpdateCheck) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = !checkingUpdates, onClick = onCheckUpdates)
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            if (checkingUpdates) "Checking for updates…" else "Check for updates",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        Text(
-                            "Installed version $appVersion",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                if (checkingUpdates) "Checking for updates…" else "Check for updates",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
+                            Text(
+                                "Installed version $appVersion",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            painter = painterResource(R.drawable.ic_next),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    Icon(
-                        painter = painterResource(R.drawable.ic_next),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                if (!updateStatus.isNullOrBlank()) {
-                    Text(
-                        text = updateStatus,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (updateStatusError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (!updateStatus.isNullOrBlank()) {
+                        Text(
+                            text = updateStatus,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (updateStatusError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-    )
-}
-
-@Composable
-private fun UpdateDialog(
-    update: ReleaseUpdate,
-    downloading: Boolean,
-    progress: Float,
-    error: String?,
-    onInstall: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = { if (!downloading) onDismiss() },
-        title = { Text("Update available (${update.tag})") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = update.notes.ifBlank { "A newer version of RSSignal is ready to download and install from GitHub Releases." },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (downloading) {
-                    Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(
-                        progress = { progress.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = "Downloading & verifying SHA-256… ${(progress * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (!error.isNullOrBlank()) {
-                    Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !downloading) { Text("Later") }
-        },
-        confirmButton = {
-            Button(onClick = onInstall, enabled = !downloading) {
-                Text("Download & install")
-            }
-        },
     )
 }
 
@@ -1256,6 +1100,7 @@ private fun SettingsDialogPreview() {
             settings = Settings(maxItems = 20, refreshMinutes = 60),
             widgetAccent = WidgetAccent.ORANGE,
             appVersion = "1.0.0",
+            showUpdateCheck = true,
             checkingUpdates = false,
             updateStatus = null,
             updateStatusError = false,

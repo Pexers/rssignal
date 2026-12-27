@@ -8,6 +8,7 @@ import com.pexers.rssignal.core.ConfigException
 import com.pexers.rssignal.core.addRead
 import com.pexers.rssignal.core.parseConfig
 import com.pexers.rssignal.core.removeRead
+import com.pexers.rssignal.update.UpdateCache
 import com.pexers.rssignal.widget.WidgetAccent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +31,7 @@ data class Headlines(
 )
 
 /** Device-local state: the config (same file format as Drive), cached headlines and sync status. */
-class Store(context: Context) {
+class Store(context: Context) : UpdateCache {
     private val configFile = AtomicFile(File(context.filesDir, "rssignal.json"))
     private val itemsDir = File(context.noBackupFilesDir, "items")
     private val prefs = context.getSharedPreferences("rssignal", Context.MODE_PRIVATE)
@@ -238,9 +239,21 @@ class Store(context: Context) {
         get() = prefs.getLong("widgetPreviewVersion", -1)
         set(value) = prefs.edit { putLong("widgetPreviewVersion", value) }
 
-    var lastUpdateCheck: Long
+    override var lastUpdateCheck: Long
         get() = prefs.getLong("lastUpdateCheck", 0L)
         set(value) = prefs.edit { putLong("lastUpdateCheck", value) }
+
+    override var updateReleaseEtag: String?
+        get() = prefs.getString("updateReleaseEtag", null)
+        set(value) = prefs.edit {
+            if (value == null) remove("updateReleaseEtag") else putString("updateReleaseEtag", value)
+        }
+
+    override var cachedUpdateJson: String?
+        get() = prefs.getString("cachedUpdateJson", null)
+        set(value) = prefs.edit {
+            if (value == null) remove("cachedUpdateJson") else putString("cachedUpdateJson", value)
+        }
 
     private companion object {
         const val WIDGET_FEED_PREFIX = "widget_feed_"
